@@ -17,6 +17,7 @@ import {
   FREE_ACCESSIBLE_FEATURES,
 } from "@/lib/plan-entitlements";
 import { getBaseUrl } from "@/lib/utils";
+import { recordPaywallHit } from "@/lib/paywall";
 
 export type CoachAdminRole = "admin" | "support";
 export const DEFAULT_COACH_ADMIN_EMAIL = "steve@zaricoach.com";
@@ -1041,8 +1042,23 @@ export async function requirePaidRouteAccess(
   if (access.isFreeTier) {
     const role = access.user?.role;
     if (role !== "admin" && role !== "support") {
+      const freeHit = (reason: "feature_locked" | "free_preview_used" | "free_credits_used") =>
+        recordPaywallHit({
+          accountId: access.account?.id,
+          userId: access.user?.id,
+          email: access.user?.email,
+          firstName: access.user?.firstName,
+          featureName,
+          reason,
+          tier: "free",
+          currentPlanId: null,
+          requiredPlanId: "search",
+          stage,
+        });
+
       // Block features not available on free plan
       if (!FREE_ACCESSIBLE_FEATURES.has(featureName)) {
+        await freeHit("feature_locked");
         return {
           ok: false as const,
           response: NextResponse.json(
@@ -1070,6 +1086,7 @@ export async function requirePaidRouteAccess(
           });
           const usedFreeTokens = freeTokenAgg._sum.totalTokens || 0;
           if (usedFreeTokens >= FREE_TOKEN_LIMIT) {
+            await freeHit("free_credits_used");
             return {
               ok: false as const,
               response: NextResponse.json(
@@ -1095,6 +1112,7 @@ export async function requirePaidRouteAccess(
             where: { accountId: access.account.id, featureName },
           });
           if (priorUses >= FREE_MAX_USES_PER_FEATURE) {
+            await freeHit("free_preview_used");
             return {
               ok: false as const,
               response: NextResponse.json(
@@ -1153,19 +1171,19 @@ export async function requirePaidRouteAccess(
     const requiredPlanId = planDecision.requiredPlanId || getRequiredPlanForFeature(featureName, stage);
     const currentPlanId = planDecision.currentPlanId || normalizeProductPlanId(getPricingCatalogPlanId(access.subscription?.planName, access.subscription?.stripePriceId));
 
-    try {
-      await logAppEvent("subscription_upgrade_required", {
-        accountId: access.account?.id,
-        userId: access.user?.id,
-        metadataJson: {
-          featureName,
-          stage,
-          currentPlanId,
-          requiredPlanId,
-          ...metadataJson,
-        },
-      });
-    } catch { /* non-fatal */ }
+    await recordPaywallHit({
+      accountId: access.account?.id,
+      userId: access.user?.id,
+      email: access.user?.email,
+      firstName: access.user?.firstName,
+      featureName,
+      reason: "plan_too_low",
+      tier: "paid",
+      currentPlanId,
+      requiredPlanId,
+      stage,
+      extra: metadataJson,
+    });
 
     return {
       ok: false as const,

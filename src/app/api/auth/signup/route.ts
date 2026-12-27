@@ -8,6 +8,7 @@ import { sendNewUserNotification } from "@/lib/email";
 import { recordReferralSignup } from "@/lib/referral";
 import { enroll, sendNow } from "@/lib/email-sequences";
 import { getMetaRequestContext, sendMetaEvent } from "@/lib/meta-capi";
+import { readAttributionFromRequest, saveUserAttribution } from "@/lib/attribution-server";
 
 export const maxDuration = 15;
 
@@ -41,6 +42,8 @@ export async function POST(request: Request) {
 
   try {
     const user = await createPlatformUser({ firstName, lastName, email, password });
+    // First + last touch from the zari_attr cookie (non-fatal, first write wins).
+    await saveUserAttribution(user.userId, readAttributionFromRequest(request), "email");
 
     // Fire-and-forget: non-critical background work (safe to lose on serverless)
     sendNewUserNotification({ firstName, lastName, email, userId: user.userId, method: "email" }).catch(() => {});

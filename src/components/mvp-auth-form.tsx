@@ -13,6 +13,9 @@ export function MvpAuthForm({ mode, authError = null }: { mode: AuthMode; authEr
   const searchParams = useSearchParams();
   const selectedPlan = `${searchParams.get("plan") || ""}`.trim().toLowerCase();
   const onboardingPlanHref = selectedPlan ? `/onboarding/plan?plan=${encodeURIComponent(selectedPlan)}` : "/onboarding/plan";
+  // Internal-only return path after login (e.g. from a recovery email). Rejects //host and schemes.
+  const nextParam = searchParams.get("next") || "";
+  const loginNext = /^\/(?!\/)[^\s\\]*$/.test(nextParam) ? nextParam : "/dashboard";
   // Capture referral code: URL param → localStorage → cookie (cookie survives OAuth redirects)
   const refCode = (() => {
     const fromUrl = searchParams.get("ref")?.trim() ?? "";
@@ -54,14 +57,14 @@ export function MvpAuthForm({ mode, authError = null }: { mode: AuthMode; authEr
     });
     const payload = await res.json().catch(() => ({}));
     if (!res.ok) { setError(payload.error || "Unable to sign in."); setLoading(false); return; }
-    window.location.href = "/dashboard";
+    window.location.href = loginNext;
   }
 
   function startGoogleAuth(targetMode: AuthMode) {
     setError(null);
     setSignErr(null);
     setGoogleLoading(true);
-    const next = targetMode === "signup" ? onboardingPlanHref : "/dashboard";
+    const next = targetMode === "signup" ? onboardingPlanHref : loginNext;
     const refParam = refCode ? `&ref=${encodeURIComponent(refCode)}` : "";
     window.location.href = `/api/auth/google/start?mode=${targetMode}&next=${encodeURIComponent(next)}${refParam}`;
   }

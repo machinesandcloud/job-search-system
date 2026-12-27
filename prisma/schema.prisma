@@ -159,6 +159,7 @@ model User {
   tokenUsageEntries   AiTokenUsage[]
   phoneVerifications  PhoneVerification[]
   emailVerifications  EmailVerification[]
+  attribution         UserAttribution?
 }
 
 model Account {
@@ -676,5 +677,20 @@ model VisitorPageView {
 
   @@index([sessionId, createdAt])
   @@index([page, createdAt])
+  @@index([createdAt])
+}
+
+/// Marketing attribution captured at signup (first + last touch from the zari_attr cookie).
+/// Kept in its own table so User reads never depend on this migration.
+model UserAttribution {
+  userId     String   @id @db.Uuid
+  source     String   // grouping key: utm_source | facebook | from | referrer domain | direct
+  firstTouch Json?
+  lastTouch  Json?
+  method     String?  // "email" | "google"
+  createdAt  DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([source])
   @@index([createdAt])
 }

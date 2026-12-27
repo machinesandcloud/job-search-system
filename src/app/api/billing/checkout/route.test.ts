@@ -22,6 +22,14 @@ vi.mock("@/lib/billing", () => ({
   getBillingCancelUrl: mocks.getBillingCancelUrl,
 }));
 
+vi.mock("@/lib/attribution-server", () => ({
+  getUserAttribution: vi.fn().mockResolvedValue({
+    source: "facebook",
+    attribution: { first: { source: "facebook", campaign: "launch" }, last: { source: "facebook", from: "try-resume-rewrite" } },
+  }),
+  readAttributionFromRequest: vi.fn().mockReturnValue(null),
+}));
+
 vi.mock("@/lib/utils", () => ({
   ensureSameOrigin: () => true,
 }));
@@ -90,6 +98,12 @@ describe("billing checkout route", () => {
           userId: "user_1",
           externalAuthId: "mvp_user_1",
           requestedPlanId: "growth",
+          attr_source: "facebook",
+          attr_first_campaign: "launch",
+          attr_last_from: "try-resume-rewrite",
+        }),
+        subscription_data: expect.objectContaining({
+          metadata: expect.objectContaining({ attr_source: "facebook" }),
         }),
       })
     );

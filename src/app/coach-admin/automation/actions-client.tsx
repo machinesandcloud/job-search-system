@@ -8,7 +8,7 @@ const SEQUENCES = [
   "milestone_1", "milestone_5", "upsell_limit", "at_risk",
   "win_back_30", "win_back_60", "win_back_90", "nps_survey",
   "dunning", "non_starter", "feature_activation", "referral",
-  "testimonial", "annual_upsell", "detractor_followup",
+  "testimonial", "annual_upsell", "detractor_followup", "checkout_recovery",
 ] as const;
 
 function btn(color: string) {

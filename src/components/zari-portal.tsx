@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef, useCallback, createContext, useCont
 import Link from "next/link";
 import { PlatformLogoutButton } from "@/components/platform-logout-button";
 import { ZariLogo } from "@/components/zari-logo";
+import { UpgradePaywallModal, type UpgradeNotice } from "@/components/upgrade-paywall-modal";
 import { ZariAvatar, type AvatarState } from "@/components/zari-avatar";
 import {
   canAccessFeature,
@@ -21,7 +22,7 @@ type BillingCtx = {
   planId: string | null;
   role: string | null;
   isPaid: boolean;
-  onPlanBlock: (requiredPlanId: string, message: string) => void;
+  onPlanBlock: (requiredPlanId: string, message: string, info?: { featureName?: string | null; serverLogged?: boolean }) => void;
   onCreditLimit: (used: number, limit: number) => void;
 };
 const BillingContext = createContext<BillingCtx>({ planId: null, role: null, isPaid: true, onPlanBlock: () => {}, onCreditLimit: () => {} });
@@ -31,6 +32,7 @@ type BillingApiErrorData = {
   code?: string;
   error?: string;
   requiredPlanId?: string;
+  featureName?: string;
   creditUsage?: { used?: number; limit?: number };
 } | null;
 
@@ -41,7 +43,7 @@ function handleBillingApiError(
   billing: BillingCtx,
 ): boolean {
   if (data?.code === "plan_upgrade_required") {
-    billing.onPlanBlock(data.requiredPlanId ?? "growth", data.error ?? "Upgrade required to use this feature.");
+    billing.onPlanBlock(data.requiredPlanId ?? "growth", data.error ?? "Upgrade required to use this feature.", { featureName: data.featureName, serverLogged: true });
     return true;
   }
   if (data?.code === "credit_limit_reached" || status === 429) {
@@ -70,6 +72,11 @@ const FEATURE_GATE_LABELS: Record<string, string> = {
   zari_exec_positioning:     "Executive Positioning",
   zari_market_intel:         "Market Intelligence",
 };
+
+function humanizeFeatureName(featureName: string) {
+  const words = featureName.replace(/^zari_/, "").replace(/[_-]+/g, " ").trim();
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : "this feature";
+}
 
 function FeatureGate({ featureName, stage, children }: { featureName?: string; stage?: string; children: React.ReactNode }) {
   const { planId, role } = useBillingCtx();
@@ -18499,11 +18506,7 @@ export function ZariPortal({ viewer }: { viewer: PortalViewer }) {
   const isOperatorViewer = viewer.role === "admin" || viewer.role === "support";
   const userDisplayName = viewer.name?.trim() || viewer.email.split("@")[0] || "Your account";
   const userEmail = viewer.email?.trim() || "—";
-  const [upgradeNotice, setUpgradeNotice] = useState<null | {
-    requiredPlanId: string;
-    title: string;
-    body: string;
-  }>(null);
+  const [upgradeNotice, setUpgradeNotice] = useState<null | UpgradeNotice>(null);
   const [creditLimitNotice, setCreditLimitNotice] = useState<null | {
     used: number;
     limit: number;
@@ -18542,20 +18545,43 @@ export function ZariPortal({ viewer }: { viewer: PortalViewer }) {
       : "Upgrade for unlimited sessions, downloads, and priority coaching.";
   const showUpgradeCta = !isOperatorViewer && (!viewer.isPaid || Boolean(upgradeNotice));
 
-  const promptUpgrade = useCallback((requiredPlanId: string, reason: string) => {
+  const promptUpgrade = useCallback((requiredPlanId: string, reason: string, info?: { featureName?: string | null; serverLogged?: boolean }) => {
     const requiredPlanName = getPlanDisplayName(requiredPlanId);
+    const featureName = info?.featureName || null;
     setCreditLimitNotice(null);
     setUpgradeNotice({
       requiredPlanId,
       title: `Upgrade to ${requiredPlanName}`,
       body: reason,
+      attempted: featureName ? FEATURE_GATE_LABELS[featureName] ?? humanizeFeatureName(featureName) : null,
     });
+    // Client-side gates (downloads, rewrites, re-analysis) never reach the server, so
+    // record them for the funnel. Server 402s are already logged there.
+    if (!info?.serverLogged) {
+      void fetch("/api/billing/paywall", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ requiredPlanId, featureName, message: reason.slice(0, 200) }),
+        keepalive: true,
+      }).catch(() => {});
+    }
   }, []);
 
   const promptCreditLimit = useCallback((used: number, limit: number) => {
+    if (!viewer.isPaid) {
+      // Free credits used up: this is the upgrade moment, not a top-up.
+      setCreditLimitNotice(null);
+      setUpgradeNotice({
+        requiredPlanId: "search",
+        title: "Upgrade to Search",
+        body: "You've used the free credits on your account. Search gives you a fresh monthly allowance so you can keep practicing.",
+        attempted: null,
+      });
+      return;
+    }
     setUpgradeNotice(null);
     setCreditLimitNotice({ used, limit });
-  }, []);
+  }, [viewer.isPaid]);
 
   const billingCtx: BillingCtx = { planId: viewer.planId, role: viewer.role ?? null, isPaid: viewer.isPaid, onPlanBlock: promptUpgrade, onCreditLimit: promptCreditLimit };
 
@@ -18837,68 +18863,9 @@ export function ZariPortal({ viewer }: { viewer: PortalViewer }) {
         </div>
       )}
       {/* Upgrade notice modal — shown when user clicks a stage/feature they can't access */}
-      {upgradeNotice && (() => {
-        const reqPlan = upgradeNotice.requiredPlanId ?? "growth";
-        const planColor = reqPlan === "executive" ? "#F59E0B" : "#2563EB";
-        const planColorDark = reqPlan === "executive" ? "#D97706" : "#1D4ED8";
-        const planFeatures: Record<string, string[]> = {
-          growth: ["Mock interviews & coaching", "Promotion & salary tools", "Unlimited AI rewrites"],
-          executive: ["Executive positioning tools", "Career pivot coaching", "Priority AI queue"],
-        };
-        const bullets = planFeatures[reqPlan] ?? planFeatures.growth;
-        return (
-          <div style={{ position:"fixed", inset:0, zIndex:9999, display:"flex", alignItems:"center", justifyContent:"center", padding:24 }}>
-            <div style={{ position:"absolute", inset:0, background:"rgba(0,0,0,0.65)", backdropFilter:"blur(4px)" }} onClick={() => setUpgradeNotice(null)} />
-            <div style={{ position:"relative", background:"var(--z-card)", borderRadius:24, maxWidth:420, width:"100%", textAlign:"center", boxShadow:`0 32px 80px rgba(0,0,0,0.4), 0 0 0 1px ${planColor}20`, animation:"bubble-appear 0.2s ease", overflow:"hidden" }}>
-              {/* Top gradient accent bar */}
-              <div style={{ height:4, background:`linear-gradient(90deg, ${planColor}, ${planColorDark})`, width:"100%" }}/>
-              {/* Dismiss button */}
-              <button onClick={() => setUpgradeNotice(null)} style={{ position:"absolute", top:16, right:16, width:28, height:28, borderRadius:8, border:"1px solid var(--z-bd)", background:"var(--z-raise)", cursor:"pointer", display:"flex", alignItems:"center", justifyContent:"center", color:"var(--z-text2)" }}>
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" style={{ width:11, height:11 }}><path d="M3 3l10 10M13 3L3 13" strokeLinecap="round"/></svg>
-              </button>
-              <div className="zari-modal-inner" style={{ padding:"32px 36px 28px" }}>
-                {/* Icon */}
-                <div style={{ width:56, height:56, borderRadius:16, background:`linear-gradient(135deg, ${planColor}20, ${planColor}10)`, border:`1px solid ${planColor}30`, display:"inline-flex", alignItems:"center", justifyContent:"center", marginBottom:18, boxShadow:`0 8px 24px ${planColor}20` }}>
-                  <svg viewBox="0 0 24 24" fill="none" stroke={planColor} strokeWidth="2" style={{ width:26, height:26 }}>
-                    <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
-                    <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-                  </svg>
-                </div>
-                {/* Plan badge */}
-                <div style={{ fontSize:10.5, fontWeight:800, color:planColor, textTransform:"uppercase", letterSpacing:"0.12em", marginBottom:8 }}>
-                  {upgradeNotice.requiredPlanId === "executive" ? "Executive" : "Growth"} Plan
-                </div>
-                <h3 style={{ fontSize:20, fontWeight:900, color:"var(--z-text)", margin:"0 0 8px", letterSpacing:"-0.03em", lineHeight:1.2 }}>{upgradeNotice.title}</h3>
-                <p style={{ fontSize:13.5, color:"var(--z-text2)", lineHeight:1.65, margin:"0 0 20px" }}>{upgradeNotice.body}</p>
-                {/* Feature bullets */}
-                <div style={{ background:"var(--z-raise)", borderRadius:12, padding:"14px 16px", marginBottom:22, textAlign:"left" }}>
-                  {bullets.map((b, i) => (
-                    <div key={i} style={{ display:"flex", alignItems:"center", gap:10, marginBottom:i < bullets.length-1 ? 10 : 0 }}>
-                      <div style={{ width:18, height:18, borderRadius:99, background:`${planColor}18`, border:`1px solid ${planColor}30`, display:"flex", alignItems:"center", justifyContent:"center", flexShrink:0 }}>
-                        <svg viewBox="0 0 12 12" fill="none" stroke={planColor} strokeWidth="2" style={{ width:8, height:8 }}><path d="M2 6l3 3 5-5" strokeLinecap="round" strokeLinejoin="round"/></svg>
-                      </div>
-                      <span style={{ fontSize:13, color:"var(--z-text)", fontWeight:500 }}>{b}</span>
-                    </div>
-                  ))}
-                </div>
-                {/* CTA */}
-                <button
-                  onClick={() => { setUpgradeNotice(null); window.location.href = `/onboarding/plan?upgrade=${encodeURIComponent(reqPlan)}`; }}
-                  style={{ display:"inline-flex", alignItems:"center", gap:8, fontSize:14.5, fontWeight:800, padding:"14px 32px", borderRadius:13, border:"none", background:`linear-gradient(135deg, ${planColor} 0%, ${planColorDark} 100%)`, color:"white", cursor:"pointer", boxShadow:`0 6px 24px ${planColor}45`, letterSpacing:"-0.01em", width:"100%" }}
-                >
-                  <svg viewBox="0 0 20 20" fill="none" stroke="white" strokeWidth="2" style={{ width:15, height:15 }}>
-                    <path d="M10 2l2.4 6.6H19l-5.7 4.1 2.2 6.7L10 15.4 4.5 19.4l2.2-6.7L1 8.6h6.6L10 2z" fill="white" stroke="none"/>
-                  </svg>
-                  {upgradeNotice.title} →
-                </button>
-                <div style={{ marginTop:12 }}>
-                  <button onClick={() => setUpgradeNotice(null)} style={{ fontSize:12.5, color:"var(--z-text3)", background:"none", border:"none", cursor:"pointer", fontWeight:500 }}>Not now</button>
-                </div>
-              </div>
-            </div>
-          </div>
-        );
-      })()}
+      {upgradeNotice && (
+        <UpgradePaywallModal notice={upgradeNotice} isPaid={viewer.isPaid} onClose={() => setUpgradeNotice(null)} />
+      )}
 
       {/* ── Compare Plans Modal ── */}
       {comparePlansOpen && (() => {

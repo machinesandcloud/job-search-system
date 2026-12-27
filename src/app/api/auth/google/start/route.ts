@@ -7,6 +7,7 @@ import {
   sanitizeInternalNext,
   type GoogleAuthMode,
 } from "@/lib/google-auth";
+import { readAttributionFromRequest } from "@/lib/attribution-server";
 
 export const runtime = "nodejs";
 
@@ -32,7 +33,8 @@ export async function GET(request: Request) {
   const redirectUri =
     (process.env.GOOGLE_REDIRECT_URI || "").trim() ||
     `${url.origin}/api/auth/google/callback`;
-  const state = encodeGoogleOauthState({ mode, next, redirectUri, ref });
+  const attr = readAttributionFromRequest(request);
+  const state = encodeGoogleOauthState({ mode, next, redirectUri, ref, attr });
 
   try {
     const googleUrl = buildGoogleAuthUrl({ state, redirectUri });

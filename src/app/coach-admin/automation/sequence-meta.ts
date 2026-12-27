@@ -20,4 +20,5 @@ export const SEQUENCE_DELAYS_META: Partial<Record<ZariSequence, { steps: number;
   testimonial:        { steps: 1, duration: 0 },
   annual_upsell:      { steps: 1, duration: 0 },
   detractor_followup: { steps: 2, duration: 3 },
+  checkout_recovery:  { steps: 2, duration: 1 },
 };

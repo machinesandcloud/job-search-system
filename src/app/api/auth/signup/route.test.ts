@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   getClientIp: vi.fn().mockReturnValue("127.0.0.1"),
   sendNewUserNotification: vi.fn().mockResolvedValue(undefined),
   onUserSignedUp: vi.fn().mockResolvedValue(undefined),
+  saveUserAttribution: vi.fn().mockResolvedValue("facebook"),
 }));
 
 vi.mock("@/lib/rate-limit", () => ({ rateLimit: mocks.rateLimit }));
@@ -15,6 +16,11 @@ vi.mock("@/lib/mvp/auth", () => ({ setCurrentUserSessionOnResponse: mocks.setCur
 vi.mock("@/lib/utils", () => ({ getClientIp: mocks.getClientIp, ensureSameOrigin: () => true }));
 vi.mock("@/lib/email", () => ({ sendNewUserNotification: mocks.sendNewUserNotification }));
 vi.mock("@/lib/zoho-engine", () => ({ onUserSignedUp: mocks.onUserSignedUp }));
+
+vi.mock("@/lib/attribution-server", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/attribution-server")>("@/lib/attribution-server");
+  return { readAttributionFromRequest: actual.readAttributionFromRequest, saveUserAttribution: mocks.saveUserAttribution };
+});
 
 import { POST } from "./route";
 
@@ -99,5 +105,21 @@ describe("POST /api/auth/signup", () => {
     });
     const res = await POST(req);
     expect(res.status).toBe(400);
+  });
+
+  it("saves attribution from the zari_attr cookie for the new user", async () => {
+    const attr = encodeURIComponent(JSON.stringify({ first: { source: "facebook", campaign: "launch" }, last: { source: "facebook", from: "try-interview-score" } }));
+    const request = new Request("http://localhost:3000/api/auth/signup", {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: `other=1; zari_attr=${attr}` },
+      body: JSON.stringify({ firstName: "Jane", lastName: "D", email: "jane@example.com", password: "password123" }),
+    });
+    const response = await POST(request);
+    expect(response.status).toBe(201);
+    expect(mocks.saveUserAttribution).toHaveBeenCalledWith(
+      "user_abc",
+      { first: { source: "facebook", campaign: "launch" }, last: { source: "facebook", from: "try-interview-score" } },
+      "email",
+    );
   });
 });

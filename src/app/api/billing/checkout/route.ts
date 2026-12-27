@@ -1,6 +1,8 @@
 import { randomUUID } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getMetaRequestContext, isMetaCapiConfigured } from "@/lib/meta-capi";
+import { attributionToStripeMetadata } from "@/lib/attribution";
+import { getUserAttribution, readAttributionFromRequest } from "@/lib/attribution-server";
 import { getStripeClient, getStripeSubscriptionPriceId } from "@/lib/stripe";
 import { ensureSameOrigin } from "@/lib/utils";
 import {
@@ -63,6 +65,13 @@ export async function POST(request: NextRequest) {
     if (metaContext.userAgent) metaMetadata.meta_client_ua = metaContext.userAgent.slice(0, 500);
   }
 
+  // Attribution: what we stored at signup, else the visitor's cookie, so revenue in
+  // Stripe (and our webhook) can be traced to the source that brought the user.
+  const storedAttribution = await getUserAttribution(identity.user.id);
+  const attributionMetadata = storedAttribution
+    ? attributionToStripeMetadata(storedAttribution.attribution, storedAttribution.source)
+    : attributionToStripeMetadata(readAttributionFromRequest(request));
+
   const session = await stripe.checkout.sessions.create({
     mode: "subscription",
     line_items: [{ price: priceId, quantity: 1 }],
@@ -77,6 +86,7 @@ export async function POST(request: NextRequest) {
       requestedPlanId: requestedPlanId || "default",
       billing: requestedBilling,
       ...metaMetadata,
+      ...attributionMetadata,
     },
     ...(existingSubscription?.stripeCustomerId
       ? { customer: existingSubscription.stripeCustomerId }
@@ -89,6 +99,7 @@ export async function POST(request: NextRequest) {
         requestedPlanId: requestedPlanId || "default",
         billing: requestedBilling,
         ...metaMetadata,
+        ...attributionMetadata,
       },
     },
   });
@@ -102,6 +113,7 @@ export async function POST(request: NextRequest) {
       requestedPlanId,
       billing: requestedBilling,
       mode: "subscription",
+      source: attributionMetadata.attr_source ?? "direct",
     },
   });
 

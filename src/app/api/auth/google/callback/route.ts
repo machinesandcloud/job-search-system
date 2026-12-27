@@ -11,6 +11,8 @@ import { sendNewUserNotification } from "@/lib/email";
 import { onUserSignedUp } from "@/lib/zoho-engine";
 import { recordReferralSignup } from "@/lib/referral";
 import { enroll, sendNow } from "@/lib/email-sequences";
+import { readAttributionFromRequest, saveUserAttribution } from "@/lib/attribution-server";
+import { getMetaRequestContext, sendMetaEvent } from "@/lib/meta-capi";
 
 export const maxDuration = 15;
 export const runtime = "nodejs";
@@ -98,6 +100,9 @@ export async function GET(request: Request) {
     });
 
     if (auth.isNewUser) {
+      // Attribution: cookie on this host first, else what the start route carried in state.
+      const attr = readAttributionFromRequest(request) ?? flow.attr ?? null;
+      await saveUserAttribution(auth.userId, attr, "google");
       if (flow.ref) {
         recordReferralSignup(flow.ref, profile.email!).catch(() => {});
       }
@@ -123,6 +128,21 @@ export async function GET(request: Request) {
       } catch (err) {
         console.error("[google-auth] welcome email failed", err);
       }
+      // Meta CompleteRegistration via CAPI (no-op unless configured). Same event id
+      // scheme as email signup so a later pixel event would deduplicate.
+      await sendMetaEvent({
+        eventName: "CompleteRegistration",
+        eventId: `signup_${auth.userId}`,
+        eventSourceUrl: new URL("/signup", request.url).toString(),
+        user: (() => {
+          const ctx = getMetaRequestContext(request);
+          // If _fbc did not survive the OAuth hop, rebuild it from the ad click id we kept.
+          const clickTouch = attr?.last.fbclid ? attr.last : attr?.first.fbclid ? attr.first : null;
+          const fbc = ctx.fbc || (clickTouch?.fbclid ? `fb.1.${Date.parse(clickTouch.at || "") || Date.now()}.${clickTouch.fbclid}` : null);
+          return { email: profile.email!, externalId: auth.userId, ...ctx, fbc };
+        })(),
+        customData: { content_name: "google" },
+      });
     }
 
     const next =

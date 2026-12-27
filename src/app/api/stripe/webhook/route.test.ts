@@ -32,6 +32,8 @@ const mocks = vi.hoisted(() => ({
   syncUsersForAccountPlan: vi.fn(),
   mapStripePlanTier: vi.fn(),
   isDatabaseReady: vi.fn().mockReturnValue(true),
+  enrollCheckoutRecovery: vi.fn(),
+  cancelCheckoutRecovery: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -67,6 +69,11 @@ vi.mock("@/lib/zoho-engine", () => ({
 
 vi.mock("@/lib/referral", () => ({
   processReferralConversion: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock("@/lib/checkout-recovery", () => ({
+  enrollCheckoutRecovery: mocks.enrollCheckoutRecovery,
+  cancelCheckoutRecovery: mocks.cancelCheckoutRecovery,
 }));
 
 import { POST } from "./route";
@@ -507,5 +514,110 @@ describe("stripe webhook route", () => {
         fetchSpy.mockRestore();
       }
     });
+  });
+
+  it("enrolls checkout recovery when a subscription checkout expires for a known user", async () => {
+    mocks.prisma.stripeEvent.findUnique.mockResolvedValue(null);
+    mocks.prisma.user.findUnique.mockResolvedValue({
+      id: "user_1",
+      email: "jane@example.com",
+      firstName: "Jane",
+      accountId: "account_1",
+      account: { subscription: null },
+    });
+    mocks.enrollCheckoutRecovery.mockResolvedValue({ action: "enroll", firstSendAt: new Date() });
+    mocks.getStripeClient.mockReturnValue({
+      webhooks: {
+        constructEvent: vi.fn().mockReturnValue({
+          id: "evt_expired",
+          type: "checkout.session.expired",
+          created: 1_800_000_000,
+          data: {
+            object: {
+              id: "cs_expired",
+              mode: "subscription",
+              created: 1_799_913_600,
+              client_reference_id: "account_1",
+              metadata: { userId: "user_1", accountId: "account_1", requestedPlanId: "search", billing: "monthly" },
+            },
+          },
+        }),
+      },
+    });
+
+    const response = await POST(
+      new Request("http://localhost:3000/api/stripe/webhook", { method: "POST", headers: { "stripe-signature": "sig" }, body: "{}" })
+    );
+
+    expect(response.status).toBe(200);
+    expect(mocks.enrollCheckoutRecovery).toHaveBeenCalledWith(
+      expect.objectContaining({
+        email: "jane@example.com",
+        planId: "search",
+        sessionId: "cs_expired",
+        trigger: "stripe_expired",
+        abandonedAt: new Date(1_799_913_600 * 1000),
+      })
+    );
+    expect(mocks.logAppEvent).toHaveBeenCalledWith(
+      "checkout_expired",
+      expect.objectContaining({ accountId: "account_1", metadataJson: expect.objectContaining({ recovery: "enrolled" }) })
+    );
+  });
+
+  it("does not enroll recovery for an expired checkout with no known user", async () => {
+    mocks.prisma.stripeEvent.findUnique.mockResolvedValue(null);
+    mocks.getStripeClient.mockReturnValue({
+      webhooks: {
+        constructEvent: vi.fn().mockReturnValue({
+          id: "evt_expired_anon",
+          type: "checkout.session.expired",
+          created: 1_800_000_000,
+          data: { object: { id: "cs_anon", mode: "subscription", metadata: {} } },
+        }),
+      },
+    });
+
+    const response = await POST(
+      new Request("http://localhost:3000/api/stripe/webhook", { method: "POST", headers: { "stripe-signature": "sig" }, body: "{}" })
+    );
+
+    expect(response.status).toBe(200);
+    expect(mocks.enrollCheckoutRecovery).not.toHaveBeenCalled();
+  });
+
+  it("cancels checkout recovery when a subscription checkout completes", async () => {
+    mocks.prisma.stripeEvent.findUnique.mockResolvedValue(null);
+    mocks.prisma.user.findFirst.mockResolvedValue({ email: "owner@example.com" });
+    mocks.getStripeClient.mockReturnValue({
+      webhooks: {
+        constructEvent: vi.fn().mockReturnValue({
+          id: "evt_completed_recovery",
+          type: "checkout.session.completed",
+          created: 1_800_000_000,
+          data: {
+            object: {
+              id: "cs_done",
+              mode: "subscription",
+              customer: "cus_1",
+              subscription: null,
+              customer_details: { email: "Jane@Example.com" },
+              metadata: { accountId: "account_1", userId: "user_1", attr_source: "facebook" },
+            },
+          },
+        }),
+      },
+    });
+
+    const response = await POST(
+      new Request("http://localhost:3000/api/stripe/webhook", { method: "POST", headers: { "stripe-signature": "sig" }, body: "{}" })
+    );
+
+    expect(response.status).toBe(200);
+    expect(mocks.cancelCheckoutRecovery).toHaveBeenCalledWith("owner@example.com", "Jane@Example.com");
+    expect(mocks.logAppEvent).toHaveBeenCalledWith(
+      "checkout_completed",
+      expect.objectContaining({ metadataJson: expect.objectContaining({ source: "facebook" }) })
+    );
   });
 });

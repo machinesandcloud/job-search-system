@@ -134,6 +134,7 @@ export function CoachAdminThemeShell({ session, children }: Props) {
 
   return (
     <div
+      className="ca-shell"
       style={{ display: "flex", minHeight: "100vh", overflow: "hidden", fontFamily: "var(--font-geist-sans,Inter,system-ui,sans-serif)", WebkitFontSmoothing: "antialiased", ...(isDark ? DARK : LIGHT) as CSSProperties }}
     >
       <style>{`
@@ -144,6 +145,17 @@ export function CoachAdminThemeShell({ session, children }: Props) {
         ::-webkit-scrollbar-thumb { background: var(--ca-bd); border-radius: 99px; }
         ::-webkit-scrollbar-thumb:hover { background: var(--ca-text3); }
         input, select, textarea, button { font-family: inherit; }
+        /* Phones: sidebar becomes a top bar with a horizontally scrolling nav. */
+        @media (max-width: 767px) {
+          .ca-shell { flex-direction: column !important; overflow: visible !important; }
+          .ca-aside { width: 100% !important; border-right: none !important; overflow: visible !important; }
+          .ca-nav { flex-direction: row !important; overflow-x: auto !important; overflow-y: hidden !important; padding: 6px 8px !important; gap: 4px !important; -webkit-overflow-scrolling: touch; }
+          .ca-nav a { flex-shrink: 0; white-space: nowrap; }
+          .ca-nav-label, .ca-user { display: none !important; }
+          .ca-main, .ca-content { overflow: visible !important; }
+          .ca-content { padding: 16px 12px 28px !important; }
+          .ca-topbar { padding: 0 12px !important; }
+        }
       `}</style>
 
       {session && (
@@ -155,16 +167,16 @@ export function CoachAdminThemeShell({ session, children }: Props) {
         />
       )}
 
-      <main style={{ flex: 1, overflow: "hidden", display: "flex", flexDirection: "column", background: "var(--ca-bg)", minWidth: 0 }}>
+      <main className="ca-main" style={{ flex: 1, overflow: "hidden", display: "flex", flexDirection: "column", background: "var(--ca-bg)", minWidth: 0 }}>
         {/* Top bar */}
-        <div style={{ flexShrink: 0, height: 48, background: "var(--ca-card)", borderBottom: "1px solid var(--ca-bd)", display: "flex", alignItems: "center", padding: "0 24px", gap: 12 }}>
+        <div className="ca-topbar" style={{ flexShrink: 0, height: 48, background: "var(--ca-card)", borderBottom: "1px solid var(--ca-bd)", display: "flex", alignItems: "center", padding: "0 24px", gap: 12 }}>
           <span style={{ fontSize: 13, fontWeight: 600, color: "var(--ca-text)", letterSpacing: "-0.01em" }}>Zari Admin</span>
           <div style={{ flex: 1 }} />
           <CoachAdminLogoutButton className={cx(coachAdminGhostButtonClass, "rounded-lg border-[color:var(--ca-bd)] bg-transparent px-3 py-1 text-xs font-medium")} />
         </div>
 
         {/* Content */}
-        <div style={{ flex: 1, overflow: "auto", padding: "20px 24px 32px" }}>
+        <div className="ca-content" style={{ flex: 1, overflow: "auto", padding: "20px 24px 32px" }}>
           {children}
         </div>
       </main>

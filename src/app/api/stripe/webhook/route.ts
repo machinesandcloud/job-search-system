@@ -15,6 +15,7 @@ import { mapStripePlanTier, syncStripeSubscriptionToAccount, syncUsersForAccount
 import { onSubscriptionChanged, onUserChurned, onPaymentFailed, onPaymentRecovered, onTrialEnding } from "@/lib/zoho-engine";
 import { processReferralConversion } from "@/lib/referral";
 import { getMetaPurchaseValue, sendMetaEvent } from "@/lib/meta-capi";
+import { cancelCheckoutRecovery, enrollCheckoutRecovery } from "@/lib/checkout-recovery";
 
 export const runtime = "nodejs";
 
@@ -281,14 +282,67 @@ export async function POST(request: Request) {
 
         await logAppEvent("checkout_completed", {
           accountId,
+          userId: session.metadata?.userId || null,
           metadataJson: {
             sessionId: session.id,
             customerId: typeof session.customer === "string" ? session.customer : session.customer?.id || null,
             subscriptionId: typeof session.subscription === "string" ? session.subscription : null,
+            source: session.metadata?.attr_source || null,
+            amountTotal: session.amount_total ?? null,
           },
         });
 
+        // They paid: stop any abandoned-checkout emails (account owner + checkout email).
+        {
+          const owner = await prisma.user.findFirst({ where: { accountId }, select: { email: true } });
+          await cancelCheckoutRecovery(owner?.email, checkoutEmail);
+        }
+
         await sendMetaPurchase(event, session, accountId);
+        break;
+      }
+
+      case "checkout.session.expired": {
+        const session = event.data.object as Stripe.Checkout.Session;
+        if (session.mode !== "subscription") {
+          await prisma.stripeEvent.update({
+            where: { stripeEventId: event.id },
+            data: { status: "skipped", processedAt: new Date() },
+          });
+          return NextResponse.json({ received: true, skipped: true });
+        }
+
+        // Only signed-up users with a resolvable account; anonymous sessions are ignored.
+        const metaUserId = session.metadata?.userId || null;
+        const user = metaUserId
+          ? await prisma.user.findUnique({
+              where: { id: metaUserId },
+              select: { id: true, email: true, firstName: true, accountId: true, account: { select: { subscription: { select: { status: true } } } } },
+            })
+          : null;
+        accountId = session.metadata?.accountId || session.client_reference_id || user?.accountId || null;
+
+        let recovery: string = "no_user";
+        if (user && accountId) {
+          const decision = await enrollCheckoutRecovery({
+            email: user.email,
+            firstName: user.firstName,
+            subscriptionStatus: user.account?.subscription?.status ?? null,
+            planId: session.metadata?.requestedPlanId || null,
+            billing: session.metadata?.billing || null,
+            sessionId: session.id,
+            // Session expiry is ~24h after start; "abandoned" counts from when it was opened.
+            abandonedAt: new Date((session.created || event.created) * 1000),
+            trigger: "stripe_expired",
+          });
+          recovery = decision.action === "enroll" ? "enrolled" : decision.reason;
+        }
+
+        await logAppEvent("checkout_expired", {
+          accountId,
+          userId: user?.id || null,
+          metadataJson: { sessionId: session.id, requestedPlanId: session.metadata?.requestedPlanId || null, recovery },
+        });
         break;
       }
 
@@ -465,6 +519,8 @@ export async function POST(request: Request) {
               stripeSubscriptionId,
               amountDue: invoice.amount_due,
               amountPaid: invoice.amount_paid,
+              billingReason: invoice.billing_reason ?? null,
+              source: invoice.parent?.subscription_details?.metadata?.attr_source ?? null,
             },
           }
         );

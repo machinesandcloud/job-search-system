@@ -1,6 +1,56 @@
 import * as React from "react";
 import { Text, Section, Link, Row, Column } from "@react-email/components";
 import { Layout, CtaButton, Blockquote, Divider, Signature, Step, p, muted, colors, SITE_URL as APP } from "../base";
+import { getPricingPlanById, type PricingPlanId } from "@/lib/pricing-catalog";
+
+type UpsellProps = { firstName?: string; topFeature?: string; audience?: string; requiredPlanId?: string; unsubscribeUrl: string };
+
+function upsellPlan(requiredPlanId?: string) {
+  const id: PricingPlanId = requiredPlanId === "growth" || requiredPlanId === "executive" ? requiredPlanId : "search";
+  return getPricingPlanById(id)!;
+}
+
+/** Free-tier version: they used a free preview (or hit a locked feature) and saw the paywall. */
+function FreeUpsell({ firstName, topFeature, requiredPlanId, unsubscribeUrl, step }: UpsellProps & { step: 1 | 2 }) {
+  const plan = upsellPlan(requiredPlanId);
+  const label = featureLabel(topFeature);
+  const planUrl = `${APP}/onboarding/plan?plan=${plan.id}&utm_source=email&utm_medium=lifecycle&utm_campaign=upsell_free_${step}`;
+  if (step === 1) {
+    return (
+      <Layout preview={`You've used your free ${label ?? "preview"}. Here's what ${plan.name} adds.`} headline={`Ready for more than the free ${label ?? "preview"}?`} unsubscribeUrl={unsubscribeUrl}>
+        <Text style={p()}>
+          {firstName ?? "Hey"}, you tried {label ? <strong>{label}</strong> : "Zari"} on the free account and reached the end of what it includes. That usually means it was useful enough to want another round.
+        </Text>
+        <Text style={p()}>
+          {plan.name} is {plan.price}{plan.period}, billed monthly, and includes {plan.tokenLine.toLowerCase()}:
+        </Text>
+        <Section style={{ margin: "16px 0 8px" }}>
+          {plan.features.filter((f) => !/\bonly$/i.test(f)).slice(0, 4).map((feature, i) => (
+            <Step key={feature} number={i + 1} title={feature}>{null}</Step>
+          ))}
+        </Section>
+        <CtaButton href={planUrl}>See {plan.name} →</CtaButton>
+        <Divider />
+        <Text style={muted()}>Not sure it's worth it yet? Reply and tell me what you're working on. I'll tell you honestly whether a paid plan helps.</Text>
+        <Signature />
+      </Layout>
+    );
+  }
+  return (
+    <Layout preview={`Monthly means monthly. Cancel ${plan.name} anytime.`} headline="Straight answers before you decide." unsubscribeUrl={unsubscribeUrl}>
+      <Text style={p()}>
+        {firstName ?? "Hey"}, one last note on {plan.name}. The questions people ask most before subscribing:
+      </Text>
+      <Section style={{ margin: "16px 0 8px" }}>
+        <Step number={1} title="Is it a contract?">No. {plan.price} a month, billed monthly. Monthly means monthly.</Step>
+        <Step number={2} title="Can I cancel?">Anytime, from Billing in your account. You keep access until the end of the month you paid for.</Step>
+        <Step number={3} title="Do I keep my work?">Yes. Everything from your free sessions stays in your account.</Step>
+      </Section>
+      <CtaButton href={planUrl}>Start {plan.name} →</CtaButton>
+      <Signature />
+    </Layout>
+  );
+}
 
 const FEATURE_LABELS: Record<string, string> = {
   resume: "resume review",
@@ -19,7 +69,9 @@ function featureLabel(featureName?: string | null) {
   return key ? FEATURE_LABELS[key] : null;
 }
 
-export function UpsellLimit1({ firstName, topFeature, unsubscribeUrl }: { firstName?: string; topFeature?: string; unsubscribeUrl: string }) {
+export function UpsellLimit1(props: UpsellProps) {
+  if (props.audience === "free") return <FreeUpsell {...props} step={1} />;
+  const { firstName, topFeature, unsubscribeUrl } = props;
   const label = featureLabel(topFeature);
   return (
     <Layout preview="You're close to your credit limit. Here's how to keep going." headline="You're getting real results. Don't let a cap slow you down." unsubscribeUrl={unsubscribeUrl}>
@@ -46,7 +98,9 @@ export function UpsellLimit1({ firstName, topFeature, unsubscribeUrl }: { firstN
   );
 }
 
-export function UpsellLimit2({ firstName, topFeature, unsubscribeUrl }: { firstName?: string; topFeature?: string; unsubscribeUrl: string }) {
+export function UpsellLimit2(props: UpsellProps) {
+  if (props.audience === "free") return <FreeUpsell {...props} step={2} />;
+  const { firstName, topFeature, unsubscribeUrl } = props;
   const label = featureLabel(topFeature);
   return (
     <Layout preview="Your session limit is up. Here's how to keep going." headline="You hit the limit. Here's how to keep going." unsubscribeUrl={unsubscribeUrl}>

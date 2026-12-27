@@ -11,6 +11,10 @@ import {
   type TryResult,
 } from "@/lib/try-tools";
 import { ensureSameOrigin, getClientIp } from "@/lib/utils";
+import { logAppEvent } from "@/lib/billing";
+import { attributionSourceKey } from "@/lib/attribution";
+import { readAttributionFromRequest } from "@/lib/attribution-server";
+import { createTryResultToken } from "@/lib/try-result-token";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -97,7 +101,22 @@ export async function POST(request: Request) {
     if (!result) {
       return NextResponse.json({ error: FALLBACK_MESSAGE, fallback: true }, { status: 503 });
     }
-    return NextResponse.json({ ok: true, tool: input.tool, result });
+    // Funnel step for the pipeline dashboard. No pasted text is stored.
+    const attr = readAttributionFromRequest(request);
+    await logAppEvent("try_result", {
+      metadataJson: {
+        tool: input.tool,
+        source: attributionSourceKey(attr),
+        ...(input.tool === "interview-score" && "score" in result ? { score: result.score } : {}),
+      },
+    }).catch(() => null);
+
+    return NextResponse.json({
+      ok: true,
+      tool: input.tool,
+      result,
+      resultToken: createTryResultToken(input.tool, result),
+    });
   } catch (error) {
     console.error("[api/try] failed", error instanceof Error ? error.message : error);
     return NextResponse.json({ error: FALLBACK_MESSAGE, fallback: true }, { status: 503 });

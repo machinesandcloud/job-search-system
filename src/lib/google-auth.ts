@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { sanitizeAttribution, type Attribution } from "@/lib/attribution";
 
 export type GoogleAuthMode = "login" | "signup";
 
@@ -28,13 +29,17 @@ export function encodeGoogleOauthState(input: {
   next: string;
   redirectUri: string;
   ref?: string;
+  /** Sanitized attribution carried through OAuth in case the callback lands on another host. */
+  attr?: Attribution | null;
 }): string {
+  const attr = sanitizeAttribution(input.attr);
   const payload = {
     nonce: crypto.randomBytes(24).toString("hex"),
     mode: input.mode,
     next: input.next,
     redirectUri: input.redirectUri,
     ...(input.ref ? { ref: input.ref } : {}),
+    ...(attr ? { attr } : {}),
   };
   return Buffer.from(JSON.stringify(payload)).toString("base64url");
 }
@@ -45,6 +50,7 @@ export function decodeGoogleOauthState(state: string | null | undefined): {
   next: string;
   redirectUri: string;
   ref?: string;
+  attr?: Attribution | null;
 } | null {
   if (!state) return null;
   try {
@@ -54,6 +60,7 @@ export function decodeGoogleOauthState(state: string | null | undefined): {
       next?: string;
       redirectUri?: string;
       ref?: string;
+      attr?: unknown;
     };
     if (
       !parsed.nonce ||
@@ -66,6 +73,7 @@ export function decodeGoogleOauthState(state: string | null | undefined): {
       next: sanitizeInternalNext(parsed.next, getDefaultGoogleNext(parsed.mode)),
       redirectUri: parsed.redirectUri,
       ...(parsed.ref ? { ref: parsed.ref } : {}),
+      attr: sanitizeAttribution(parsed.attr),
     };
   } catch {
     return null;

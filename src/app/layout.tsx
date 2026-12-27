@@ -7,6 +7,7 @@ import { VisitorTracker } from "@/components/visitor-tracker";
 import { GlobalScrollReveal } from "@/components/global-scroll-reveal";
 import { ReferralCapture } from "@/components/referral-capture";
 import { MetaPixel } from "@/components/meta-pixel";
+import { AttributionCapture } from "@/components/attribution-capture";
 
 const display = Sora({
   subsets: ["latin"],
@@ -126,6 +127,9 @@ export default function RootLayout({
         </Suspense>
         <Suspense fallback={null}>
           <ReferralCapture />
+        </Suspense>
+        <Suspense fallback={null}>
+          <AttributionCapture />
         </Suspense>
         <Suspense fallback={null}>
           <MetaPixel />

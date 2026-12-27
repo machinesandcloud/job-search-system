@@ -121,6 +121,7 @@ export function TryLander({ tool }: { tool: TryTool }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<InterviewResult | ResumeResult | HeadlineResult | null>(null);
+  const [resultToken, setResultToken] = useState<string | null>(null);
 
   useEffect(() => {
     trackMeta("ViewContent", { content_name: slug, content_category: "try" });
@@ -131,6 +132,7 @@ export function TryLander({ tool }: { tool: TryTool }) {
     setLoading(true);
     setError(null);
     setResult(null);
+    setResultToken(null);
     const payload =
       tool === "interview-score" ? { tool, question, answer }
       : tool === "resume-rewrite" ? { tool, bullet }
@@ -147,6 +149,7 @@ export function TryLander({ tool }: { tool: TryTool }) {
         return;
       }
       setResult(data.result);
+      setResultToken(typeof data.resultToken === "string" ? data.resultToken : null);
       requestAnimationFrame(() => document.getElementById("try-result")?.scrollIntoView({ behavior: "smooth", block: "start" }));
     } catch {
       setError("We couldn't reach Zari. Check your connection and try again.");
@@ -310,6 +313,7 @@ export function TryLander({ tool }: { tool: TryTool }) {
                     >
                       Create my free account →
                     </Link>
+                    {resultToken && <EmailResultForm tool={tool} resultToken={resultToken} />}
                   </div>
                 </div>
               )}
@@ -384,6 +388,83 @@ export function TryLander({ tool }: { tool: TryTool }) {
         </div>
       </footer>
     </div>
+  );
+}
+
+function EmailResultForm({ tool, resultToken }: { tool: TryTool; resultToken: string }) {
+  const [email, setEmail] = useState("");
+  const [state, setState] = useState<"idle" | "sending" | "sent">("idle");
+  const [error, setError] = useState<string | null>(null);
+
+  async function send(event: React.FormEvent) {
+    event.preventDefault();
+    if (!email.includes("@")) {
+      setError("Enter a valid email address.");
+      return;
+    }
+    setState("sending");
+    setError(null);
+    try {
+      const res = await fetch("/api/try/lead", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, resultToken, consent: true }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data.error || "We couldn't send that. Please try again.");
+        setState("idle");
+        return;
+      }
+      trackMeta("Lead", { content_name: `try-${tool}`, content_category: "try_result_email" });
+      setState("sent");
+    } catch {
+      setError("We couldn't reach Zari. Check your connection and try again.");
+      setState("idle");
+    }
+  }
+
+  if (state === "sent") {
+    return (
+      <p role="status" className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-[13.5px] leading-6 text-emerald-900">
+        Sent. Check your inbox for your result (and your spam folder, just in case).
+      </p>
+    );
+  }
+
+  return (
+    <form onSubmit={send} className="mt-4 border-t border-[var(--border)] pt-4" noValidate>
+      <label htmlFor={`try-email-${tool}`} className="block text-[13.5px] font-bold text-[var(--ink)]">
+        Not ready for an account? Email me my full result
+      </label>
+      <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+        <input
+          id={`try-email-${tool}`}
+          type="email"
+          inputMode="email"
+          autoComplete="email"
+          required
+          maxLength={254}
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          placeholder="you@example.com"
+          style={{ height: 48 }}
+          className="min-w-0 flex-1 rounded-xl border-[1.5px] border-[var(--border)] bg-white px-4 py-3 text-[15px] text-[var(--ink)] outline-none transition placeholder:text-slate-400 focus:border-[var(--brand)]"
+        />
+        <button
+          type="submit"
+          disabled={state === "sending"}
+          className="h-12 shrink-0 rounded-xl border-[1.5px] border-[#4361EE] bg-white px-5 text-[14px] font-bold text-[#4361EE] transition hover:bg-[var(--brand-light)] disabled:cursor-not-allowed disabled:opacity-70"
+        >
+          {state === "sending" ? "Sending…" : "Email it to me"}
+        </button>
+      </div>
+      {error && <p role="alert" className="mt-2 text-[13px] text-amber-800">{error}</p>}
+      <p className="mt-2 text-[12px] leading-5 text-[var(--muted)]">
+        We&apos;ll email you this result plus a few short job-search tips from Zari. Unsubscribe in one click, anytime.{" "}
+        <Link href="/privacy" className="underline hover:text-[var(--ink)]">Privacy</Link>
+      </p>
+    </form>
   );
 }
 

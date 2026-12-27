@@ -13,6 +13,8 @@ import {
   FeatureActivation1, FeatureActivation2, FeatureActivation3,
   ReferralAsk, TestimonialAsk, AnnualUpsell,
 } from "@/lib/email-sequences/emails/activation";
+import { CheckoutRecovery1, CheckoutRecovery2 } from "@/lib/email-sequences/emails/checkout-recovery";
+import { TryResultEmail } from "@/lib/email-sequences/emails/try-result";
 
 const APP = process.env.NEXT_PUBLIC_APP_URL ?? "https://app.zaricoach.com";
 const UNSUB = `${APP}/unsubscribe`;
@@ -46,6 +48,13 @@ const PREVIEWS: Record<string, () => React.ReactElement> = {
   // Upsell / engagement
   "upsell_limit_1":     () => React.createElement(UpsellLimit1, { firstName: "Alex", unsubscribeUrl: UNSUB }),
   "upsell_limit_2":     () => React.createElement(UpsellLimit2, { firstName: "Alex", unsubscribeUrl: UNSUB }),
+  "upsell_free_1":      () => React.createElement(UpsellLimit1, { firstName: "Alex", topFeature: "interview", audience: "free", requiredPlanId: "search", unsubscribeUrl: UNSUB }),
+  "upsell_free_2":      () => React.createElement(UpsellLimit2, { firstName: "Alex", audience: "free", requiredPlanId: "search", unsubscribeUrl: UNSUB }),
+  // Abandoned checkout
+  "checkout_recovery_1": () => React.createElement(CheckoutRecovery1, { firstName: "Alex", planId: "search", unsubscribeUrl: UNSUB }),
+  "checkout_recovery_2": () => React.createElement(CheckoutRecovery2, { firstName: "Alex", planId: "search", unsubscribeUrl: UNSUB }),
+  // /try result email
+  "try_result_interview": () => React.createElement(TryResultEmail, { tool: "interview-score", result: { score: 6, summary: "Clear structure, but the result is vague.", fixes: [{ title: "Lead with the outcome", detail: "Open with what changed because of you." }, { title: "Name your part", detail: "Say what you did, not what the team did." }] }, unsubscribeUrl: UNSUB }),
   "at_risk_1":          () => React.createElement(AtRisk1, { firstName: "Alex", unsubscribeUrl: UNSUB }),
   "at_risk_2":          () => React.createElement(AtRisk2, { firstName: "Alex", unsubscribeUrl: UNSUB }),
   "at_risk_3":          () => React.createElement(AtRisk3, { firstName: "Alex", unsubscribeUrl: UNSUB }),

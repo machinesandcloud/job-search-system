@@ -2,7 +2,7 @@
 
 import type { CSSProperties } from "react";
 import { useState } from "react";
-import { trackMeta } from "@/lib/meta-pixel-client";
+import { startSubscriptionCheckout } from "@/lib/checkout-client";
 
 export function SubscriptionCheckoutButton({
   label,
@@ -21,31 +21,9 @@ export function SubscriptionCheckoutButton({
   async function handleClick() {
     setLoading(true);
     setError(null);
-
-    try {
-      const res = await fetch("/api/billing/checkout", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(planId ? { planId } : {}),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.url) {
-        setError(data.error || "Unable to start checkout.");
-        return;
-      }
-      if (typeof data.metaEventId === "string") {
-        trackMeta(
-          "InitiateCheckout",
-          { content_name: planId || "default", currency: "USD" },
-          data.metaEventId.replace(/^purchase_/, "checkout_"),
-        );
-      }
-      window.location.href = data.url;
-    } catch {
-      setError("Unable to start checkout.");
-    } finally {
-      setLoading(false);
-    }
+    const message = await startSubscriptionCheckout(planId);
+    if (message) setError(message);
+    setLoading(false);
   }
 
   return (

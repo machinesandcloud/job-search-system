@@ -40,7 +40,7 @@ export function NonStarter2({ firstName, unsubscribeUrl }: { firstName?: string;
           That's fine. But if you're planning to search in the next 6 months, now is the best time to get your materials ready, before the urgency kicks in.
         </Step>
         <Step number={3} title="Wasn't sure it would actually be useful">
-          Fair skepticism. Run one session and form your own view. If it's not genuinely useful, cancel within the trial. No charge.
+          Fair skepticism. Your free account includes a first session on every tool, no card needed. Run one and form your own view before you pay for anything.
         </Step>
       </Section>
       <Text style={p()}>
@@ -163,7 +163,7 @@ export function ReferralAsk({ firstName, referralUrl, unsubscribeUrl }: { firstN
       </Text>
       <Section style={{ margin: "16px 0 24px" }}>
         <Step number={1} title="They get">
-          An extended trial at no charge. More time to actually see results.
+          A free Zari account with a first session on resume, LinkedIn and interview prep. No card needed.
         </Step>
         <Step number={2} title="You get">
           One free month added to your subscription automatically.
@@ -177,7 +177,7 @@ export function ReferralAsk({ firstName, referralUrl, unsubscribeUrl }: { firstN
       </Text>
       <CtaButton href={referralUrl}>Share my referral link →</CtaButton>
       <Divider />
-      <Text style={muted()}>Referral credits are added automatically once your friend's trial converts to a paid plan.</Text>
+      <Text style={muted()}>Referral credits are added automatically once your friend subscribes to a paid plan.</Text>
       <Signature />
     </Layout>
   );

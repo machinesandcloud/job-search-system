@@ -2,7 +2,10 @@
 //
 // Enrollments are stored in EmailSequenceEnrollment.
 // The daily cron (/api/cron/zoho-health) calls processSequenceQueue()
-// to send all emails whose nextSendAt has passed.
+// to send all emails whose nextSendAt has passed. The hourly cron
+// (/api/cron/sequences-hourly) processes only HOURLY_SEQUENCES.
+// Each step is claimed with a conditional update before sending, so
+// overlapping runs (daily + hourly + sendNow) never double-send.
 // EmailSuppression blocks delivery for unsubscribes, bounces, and complaints.
 
 import { prisma } from "@/lib/db";
@@ -21,6 +24,7 @@ import {
   FeatureActivation1, FeatureActivation2, FeatureActivation3,
   ReferralAsk, TestimonialAsk, AnnualUpsell,
 } from "./emails/activation";
+import { CheckoutRecovery1, CheckoutRecovery2 } from "./emails/checkout-recovery";
 
 export const UNSUB_PLACEHOLDER = "{{UNSUB_URL}}";
 const NPS_PLACEHOLDER = "{{NPS_URL}}";
@@ -47,7 +51,14 @@ export type ZariSequence =
   | "referral"
   | "testimonial"
   | "annual_upsell"
-  | "detractor_followup";
+  | "detractor_followup"
+  | "checkout_recovery";
+
+/** Time-sensitive sequences the hourly cron processes (delays shorter than a day). */
+export const HOURLY_SEQUENCES: ZariSequence[] = ["checkout_recovery"];
+
+/** How long a claimed step is held before another run may retry it (e.g. after a send error). */
+const CLAIM_LEASE_MS = 15 * 60 * 1000;
 
 // ─── Template definitions ─────────────────────────────────────────────────────
 
@@ -103,8 +114,8 @@ function makeTemplates(meta: Meta, unsubUrl: string, npsUrl: string): Record<Zar
       t("5 sessions. You're in the top 15%.", React.createElement(Milestone5, { firstName, planTier, unsubscribeUrl: unsubUrl })),
     ],
     upsell_limit: [
-      t("You're approaching your session limit. Here's how to keep going.", React.createElement(UpsellLimit1, { firstName, topFeature: typeof meta.topFeature === "string" ? meta.topFeature : undefined, unsubscribeUrl: unsubUrl })),
-      t("Your session limit is up. Here's how to keep going.", React.createElement(UpsellLimit2, { firstName, topFeature: typeof meta.topFeature === "string" ? meta.topFeature : undefined, unsubscribeUrl: unsubUrl })),
+      t(meta.audience === "free" ? "You've used your free preview. Here's what's next." : "You're approaching your session limit. Here's how to keep going.", React.createElement(UpsellLimit1, { firstName, topFeature: typeof meta.topFeature === "string" ? meta.topFeature : undefined, audience: typeof meta.audience === "string" ? meta.audience : undefined, requiredPlanId: typeof meta.requiredPlanId === "string" ? meta.requiredPlanId : undefined, unsubscribeUrl: unsubUrl })),
+      t(meta.audience === "free" ? "Monthly means monthly. A few straight answers." : "Your session limit is up. Here's how to keep going.", React.createElement(UpsellLimit2, { firstName, topFeature: typeof meta.topFeature === "string" ? meta.topFeature : undefined, audience: typeof meta.audience === "string" ? meta.audience : undefined, requiredPlanId: typeof meta.requiredPlanId === "string" ? meta.requiredPlanId : undefined, unsubscribeUrl: unsubUrl })),
     ],
     at_risk: [
       t("Haven't seen you in a while. Quick check-in.", React.createElement(AtRisk1, { firstName, unsubscribeUrl: unsubUrl })),
@@ -158,6 +169,14 @@ function makeTemplates(meta: Meta, unsubUrl: string, npsUrl: string): Record<Zar
       t("Your feedback landed. I want to make it right.", React.createElement(DetractorFollowup1, { firstName, unsubscribeUrl: unsubUrl })),
       t("A direct offer. Let me know if I can help.", React.createElement(DetractorFollowup2, { firstName, unsubscribeUrl: unsubUrl })),
     ],
+    checkout_recovery: (() => {
+      const planId = typeof meta.planId === "string" ? meta.planId : undefined;
+      const name = planId === "growth" ? "Growth" : planId === "executive" ? "Executive" : "Search";
+      return [
+        t(`Your ${name} plan is one click away.`, React.createElement(CheckoutRecovery1, { firstName, planId, unsubscribeUrl: unsubUrl })),
+        t(`What ${name} unlocks (and how billing works).`, React.createElement(CheckoutRecovery2, { firstName, planId, unsubscribeUrl: unsubUrl })),
+      ];
+    })(),
   };
 }
 
@@ -183,6 +202,7 @@ const SEQUENCE_DELAYS: Record<ZariSequence, number[]> = {
   testimonial:        [0],
   annual_upsell:      [0],
   detractor_followup: [0, 3],
+  checkout_recovery:  [1 / 24, 23 / 24], // ~1h after abandonment, then ~24h after
 };
 
 // ─── Preview helper ───────────────────────────────────────────────────────────
@@ -290,6 +310,92 @@ export async function cancelMany(email: string, sequences: ZariSequence[]): Prom
 // ─── Cron processor ──────────────────────────────────────────────────────────
 
 /**
+ * Atomically claims a due step: only one caller can move nextSendAt from the value
+ * it read to the lease time. Returns false if another run (daily, hourly, sendNow)
+ * already claimed or advanced it, or it was canceled/completed meanwhile.
+ */
+export async function claimEnrollmentStep(
+  enrollment: { id: string; step: number; nextSendAt: Date },
+  now: Date = new Date(),
+): Promise<boolean> {
+  const claimed = await prisma.emailSequenceEnrollment.updateMany({
+    where: {
+      id: enrollment.id,
+      step: enrollment.step,
+      nextSendAt: enrollment.nextSendAt,
+      completedAt: null,
+      canceledAt: null,
+    },
+    data: { nextSendAt: new Date(now.getTime() + CLAIM_LEASE_MS) },
+  });
+  return claimed.count === 1;
+}
+
+/**
+ * Per-sequence checks run right before a send. Returning false cancels the
+ * enrollment instead of sending (e.g. they subscribed through another path).
+ */
+async function stillRelevant(sequence: ZariSequence, email: string): Promise<boolean> {
+  if (sequence !== "checkout_recovery") return true;
+  const user = await prisma.user.findUnique({
+    where: { email },
+    select: { account: { select: { subscription: { select: { status: true } } } } },
+  });
+  const status = user?.account?.subscription?.status;
+  return !(status === "active" || status === "trialing");
+}
+
+async function sendStep(
+  enrollment: { id: string; email: string; sequence: string; step: number; metadata: unknown },
+  now: Date,
+): Promise<boolean> {
+  const sequence = enrollment.sequence as ZariSequence;
+  const delays = SEQUENCE_DELAYS[sequence];
+  if (!delays) return false;
+  const stepIdx = enrollment.step;
+  if (stepIdx >= delays.length) return false;
+
+  const meta = (enrollment.metadata as Meta) ?? {};
+  const unsubUrl = `${APP_URL}/api/email/unsubscribe?email=${encodeURIComponent(enrollment.email)}`;
+  const npsUrl = `${APP_URL}/api/nps?email=${encodeURIComponent(enrollment.email)}`;
+  const tmpl = makeTemplates(meta, unsubUrl, npsUrl)[sequence]?.[stepIdx];
+  if (!tmpl) return false;
+
+  if (!(await stillRelevant(sequence, enrollment.email))) {
+    await prisma.emailSequenceEnrollment.update({ where: { id: enrollment.id }, data: { canceledAt: now } });
+    return false;
+  }
+
+  const [html, text] = await Promise.all([
+    render(tmpl.element),
+    render(tmpl.element, { plainText: true }),
+  ]);
+  await sendEmail({ to: enrollment.email, subject: tmpl.subject, html, text, unsubscribeUrl: unsubUrl });
+
+  // Log the send so it appears in the email history view
+  await prisma.appEvent.create({
+    data: {
+      eventName: "email_sent",
+      metadataJson: { email: enrollment.email, sequence, step: stepIdx, subject: tmpl.subject, type: "sequence" },
+    },
+  }).catch(() => {});
+
+  const nextStepIdx = stepIdx + 1;
+  if (nextStepIdx >= delays.length) {
+    await prisma.emailSequenceEnrollment.update({
+      where: { id: enrollment.id },
+      data: { step: nextStepIdx, completedAt: now },
+    });
+  } else {
+    await prisma.emailSequenceEnrollment.update({
+      where: { id: enrollment.id },
+      data: { step: nextStepIdx, nextSendAt: new Date(now.getTime() + delays[nextStepIdx] * 86_400_000) },
+    });
+  }
+  return true;
+}
+
+/**
  * Immediately send the first email of a sequence for a given email address,
  * without waiting for the cron. Used for time-sensitive emails like welcome.
  */
@@ -302,62 +408,39 @@ export async function sendNow(sequence: ZariSequence, email: string): Promise<vo
   });
   if (!enrollment || enrollment.canceledAt || enrollment.completedAt || enrollment.step !== 0) return;
 
-  const delays = SEQUENCE_DELAYS[sequence];
-  if (!delays || delays.length === 0) return;
-
-  const meta = (enrollment.metadata as Meta) ?? {};
-  const unsubUrl = `${APP_URL}/api/email/unsubscribe?email=${encodeURIComponent(email)}`;
-  const npsUrl = `${APP_URL}/api/nps?email=${encodeURIComponent(email)}`;
-
-  const templates = makeTemplates(meta, unsubUrl, npsUrl);
-  const tmpl = templates[sequence]?.[0];
-  if (!tmpl) return;
-
-  const [html, text] = await Promise.all([
-    render(tmpl.element),
-    render(tmpl.element, { plainText: true }),
-  ]);
+  const now = new Date();
+  if (!(await claimEnrollmentStep(enrollment, now))) return;
 
   try {
-    await sendEmail({ to: email, subject: tmpl.subject, html, text, unsubscribeUrl: unsubUrl });
+    await sendStep(enrollment, now);
   } catch (err) {
     console.error(`[sendNow] Resend failed for ${email} / ${sequence}:`, err);
     throw err;
   }
-
-  // Log the send so it appears in the email history view
-  await prisma.appEvent.create({
-    data: {
-      eventName: "email_sent",
-      metadataJson: { email, sequence, step: 0, subject: tmpl.subject, type: "sequence" },
-    },
-  }).catch(() => {});
-
-  const now = new Date();
-  if (delays.length === 1) {
-    await prisma.emailSequenceEnrollment.update({
-      where: { id: enrollment.id },
-      data: { step: 1, completedAt: now },
-    });
-  } else {
-    await prisma.emailSequenceEnrollment.update({
-      where: { id: enrollment.id },
-      data: { step: 1, nextSendAt: new Date(now.getTime() + delays[1] * 86_400_000) },
-    });
-  }
 }
 
-/** Called by the daily cron. Sends all due sequence emails. Returns counts. */
-export async function processSequenceQueue(): Promise<{ sent: number; errors: number }> {
-  const now = new Date();
+/**
+ * Sends all due sequence emails. Called daily for every sequence, and hourly with
+ * `{ sequences: HOURLY_SEQUENCES }`. Returns counts.
+ */
+export async function processSequenceQueue(
+  options: { sequences?: ZariSequence[]; now?: Date } = {},
+): Promise<{ sent: number; errors: number; skipped: number }> {
+  const now = options.now ?? new Date();
   let sent = 0;
   let errors = 0;
+  let skipped = 0;
 
   const due = await prisma.emailSequenceEnrollment.findMany({
-    where: { nextSendAt: { lte: now }, completedAt: null, canceledAt: null },
+    where: {
+      nextSendAt: { lte: now },
+      completedAt: null,
+      canceledAt: null,
+      ...(options.sequences ? { sequence: { in: options.sequences } } : {}),
+    },
   });
 
-  if (due.length === 0) return { sent, errors };
+  if (due.length === 0) return { sent, errors, skipped };
 
   // Batch-check suppression to avoid N+1
   const uniqueEmails = [...new Set(due.map((e: { email: string }) => e.email))];
@@ -377,55 +460,17 @@ export async function processSequenceQueue(): Promise<{ sent: number; errors: nu
     }
 
     try {
-      const sequence = enrollment.sequence as ZariSequence;
-      const delays = SEQUENCE_DELAYS[sequence];
-      if (!delays) continue;
-
-      const stepIdx = enrollment.step;
-      if (stepIdx >= delays.length) continue;
-
-      const meta = (enrollment.metadata as Meta) ?? {};
-      const unsubUrl = `${APP_URL}/api/email/unsubscribe?email=${encodeURIComponent(enrollment.email)}`;
-      const npsUrl = `${APP_URL}/api/nps?email=${encodeURIComponent(enrollment.email)}`;
-
-      const templates = makeTemplates(meta, unsubUrl, npsUrl);
-      const sequenceTemplates = templates[sequence];
-      if (!sequenceTemplates) continue;
-
-      const tmpl = sequenceTemplates[stepIdx];
-      if (!tmpl) continue;
-
-      const [html, text] = await Promise.all([
-        render(tmpl.element),
-        render(tmpl.element, { plainText: true }),
-      ]);
-      await sendEmail({ to: enrollment.email, subject: tmpl.subject, html, text, unsubscribeUrl: unsubUrl });
-      await prisma.appEvent.create({
-        data: {
-          eventName: "email_sent",
-          metadataJson: { email: enrollment.email, sequence, step: stepIdx, subject: tmpl.subject, type: "sequence" },
-        },
-      }).catch(() => {});
-      sent++;
-
-      const nextStepIdx = stepIdx + 1;
-      if (nextStepIdx >= delays.length) {
-        await prisma.emailSequenceEnrollment.update({
-          where: { id: enrollment.id },
-          data: { step: nextStepIdx, completedAt: now },
-        });
-      } else {
-        const nextDelay = delays[nextStepIdx];
-        await prisma.emailSequenceEnrollment.update({
-          where: { id: enrollment.id },
-          data: { step: nextStepIdx, nextSendAt: new Date(now.getTime() + nextDelay * 86_400_000) },
-        });
+      if (!(await claimEnrollmentStep(enrollment, now))) {
+        skipped++;
+        continue;
       }
+      if (await sendStep(enrollment, now)) sent++;
     } catch (err) {
+      // The claim lease stays in place, so the step is retried after CLAIM_LEASE_MS.
       console.error(`[email-sequences] error for enrollment ${enrollment.id}:`, err);
       errors++;
     }
   }
 
-  return { sent, errors };
+  return { sent, errors, skipped };
 }

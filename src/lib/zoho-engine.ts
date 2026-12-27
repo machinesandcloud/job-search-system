@@ -135,7 +135,7 @@ export interface PaymentRecoveredEvent {
 // ─── Event handlers ───────────────────────────────────────────────────────────
 
 /**
- * A new user signed up (free trial or direct).
+ * A new user signed up (free account; there is no card-required trial).
  * CRM: create Contact in "Lead" stage.
  * Email: stop lead_nurture if from cold email, start trial_onboarding.
  */
@@ -282,7 +282,7 @@ export async function onSubscriptionChanged(event: SubscriptionChangedEvent): Pr
     if (event.subscriptionStatus === "active") {
       const isUpgrade = event.previousPlanTier && event.previousPlanTier !== event.planTier;
       // Cancel all lifecycle sequences — covers win-back (re-subscriber), at-risk, trial, non-starter
-      void cancelMany(event.email, ["trial_onboarding", "trial_ending", "at_risk", "win_back_30", "win_back_60", "win_back_90", "dunning", "non_starter"]);
+      void cancelMany(event.email, ["trial_onboarding", "trial_ending", "at_risk", "win_back_30", "win_back_60", "win_back_90", "dunning", "non_starter", "checkout_recovery"]);
       if (!isUpgrade) {
         await enroll("paid_welcome", event.email, meta);
         void sendNow("paid_welcome", event.email);

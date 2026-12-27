@@ -24,7 +24,8 @@ export function middleware(request: NextRequest) {
   const hasSession = request.cookies.has("zari_session");
   if (!hasSession) {
     const login = new URL("/login", request.url);
-    login.searchParams.set("next", pathname);
+    // Keep the query so deep links (e.g. /onboarding/plan?plan=search from email) survive login.
+    login.searchParams.set("next", `${pathname}${request.nextUrl.search}`);
     return NextResponse.redirect(login);
   }
 
