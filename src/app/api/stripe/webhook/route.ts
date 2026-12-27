@@ -14,6 +14,7 @@ import {
 import { mapStripePlanTier, syncStripeSubscriptionToAccount, syncUsersForAccountPlan } from "@/lib/subscription-sync";
 import { onSubscriptionChanged, onUserChurned, onPaymentFailed, onPaymentRecovered, onTrialEnding } from "@/lib/zoho-engine";
 import { processReferralConversion } from "@/lib/referral";
+import { getMetaPurchaseValue, sendMetaEvent } from "@/lib/meta-capi";
 
 export const runtime = "nodejs";
 
@@ -22,6 +23,71 @@ function getInvoiceSubscriptionId(invoice: Stripe.Invoice) {
   if (typeof fromParent === "string") return fromParent;
   if (fromParent && typeof fromParent === "object" && "id" in fromParent) return fromParent.id;
   return null;
+}
+
+function getSiteUrl(path: string) {
+  const base = (process.env.NEXT_PUBLIC_BASE_URL || "https://zaricoach.com").replace(/\/$/, "");
+  return `${base}${path}`;
+}
+
+/**
+ * Meta CAPI Purchase for a completed subscription checkout. Never throws and is
+ * capped at ~2s by sendMetaEvent, so it cannot break webhook processing.
+ */
+async function sendMetaPurchase(event: Stripe.Event, session: Stripe.Checkout.Session, accountId: string) {
+  try {
+    const metadata = session.metadata || {};
+    await sendMetaEvent({
+      eventName: "Purchase",
+      eventId: metadata.meta_event_id || `purchase_${session.id}`,
+      eventTime: event.created,
+      eventSourceUrl: getSiteUrl("/billing/success"),
+      user: {
+        email: session.customer_details?.email || session.customer_email || null,
+        externalId: accountId,
+        fbp: metadata.meta_fbp || null,
+        fbc: metadata.meta_fbc || null,
+        ip: metadata.meta_client_ip || null,
+        userAgent: metadata.meta_client_ua || null,
+      },
+      customData: {
+        value: getMetaPurchaseValue({
+          amountTotalCents: session.amount_total,
+          planId: metadata.requestedPlanId,
+          billing: metadata.billing,
+        }),
+        currency: (session.currency || "usd").toUpperCase(),
+      },
+    });
+  } catch (error) {
+    console.warn("[stripe-webhook] meta purchase skipped", error instanceof Error ? error.message : error);
+  }
+}
+
+/** Renewals go to Meta as a custom SubscriptionRenewed event, never as Purchase. */
+async function sendMetaRenewal(event: Stripe.Event, invoice: Stripe.Invoice, accountId: string) {
+  try {
+    if (invoice.billing_reason !== "subscription_cycle") return;
+    const metadata = invoice.parent?.subscription_details?.metadata || {};
+    await sendMetaEvent({
+      eventName: "SubscriptionRenewed",
+      eventId: `renewal_${invoice.id}`,
+      eventTime: event.created,
+      actionSource: "system_generated",
+      user: {
+        email: invoice.customer_email || null,
+        externalId: accountId,
+        fbp: metadata.meta_fbp || null,
+        fbc: metadata.meta_fbc || null,
+      },
+      customData: {
+        value: (invoice.amount_paid || 0) / 100,
+        currency: (invoice.currency || "usd").toUpperCase(),
+      },
+    });
+  } catch (error) {
+    console.warn("[stripe-webhook] meta renewal skipped", error instanceof Error ? error.message : error);
+  }
 }
 
 async function resolveAccountId(input: {
@@ -221,6 +287,8 @@ export async function POST(request: Request) {
             subscriptionId: typeof session.subscription === "string" ? session.subscription : null,
           },
         });
+
+        await sendMetaPurchase(event, session, accountId);
         break;
       }
 
@@ -400,6 +468,8 @@ export async function POST(request: Request) {
             },
           }
         );
+
+        if (!isFailure) await sendMetaRenewal(event, invoice, accountId);
         break;
       }
 

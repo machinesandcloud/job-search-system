@@ -12,7 +12,8 @@ const securityHeaders = [
     key: "Content-Security-Policy",
     value: [
       "default-src 'self'",
-      "script-src 'self' 'unsafe-inline' https://js.stripe.com",
+      // connect.facebook.net: Meta Pixel (only loads when NEXT_PUBLIC_META_PIXEL_ID is set)
+      "script-src 'self' 'unsafe-inline' https://js.stripe.com https://connect.facebook.net",
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
       "img-src 'self' data: blob: https:",
       "font-src 'self' data: https://fonts.gstatic.com",
@@ -20,7 +21,8 @@ const securityHeaders = [
       // 'self' required for email preview iframes served from the same origin API route
       "frame-src 'self' blob: https://js.stripe.com https://hooks.stripe.com",
       // blob: required for fetch(blobUrl) in PDF highlight viewer
-      "connect-src 'self' blob: https://api.stripe.com https://checkout.stripe.com",
+      // www.facebook.com: Meta Pixel event beacons
+      "connect-src 'self' blob: https://api.stripe.com https://checkout.stripe.com https://www.facebook.com",
       // PDF.js creates workers from blob: URLs internally
       "worker-src 'self' blob:",
       "media-src 'self' blob:",

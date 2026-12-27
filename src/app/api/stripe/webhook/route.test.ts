@@ -65,6 +65,10 @@ vi.mock("@/lib/zoho-engine", () => ({
   onTrialEnding: vi.fn(),
 }));
 
+vi.mock("@/lib/referral", () => ({
+  processReferralConversion: vi.fn().mockResolvedValue(undefined),
+}));
+
 import { POST } from "./route";
 
 describe("stripe webhook route", () => {
@@ -397,5 +401,111 @@ describe("stripe webhook route", () => {
       expect.objectContaining({ id: "sub_123" }),
       expect.objectContaining({ status: undefined })
     );
+  });
+
+  describe("meta conversions api", () => {
+    function req() {
+      return new Request("http://localhost:3000/api/stripe/webhook", {
+        method: "POST",
+        headers: { "stripe-signature": "sig" },
+        body: "{}",
+      });
+    }
+
+    it("sends CAPI Purchase with the checkout's event id and Stripe amount", async () => {
+      process.env.META_PIXEL_ID = "px_1";
+      process.env.META_CAPI_ACCESS_TOKEN = "tok_1";
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));
+      mocks.prisma.stripeEvent.findUnique.mockResolvedValue(null);
+      mocks.getStripeClient.mockReturnValue({
+        webhooks: {
+          constructEvent: vi.fn().mockReturnValue({
+            id: "evt_checkout",
+            created: 1700000000,
+            type: "checkout.session.completed",
+            data: {
+              object: {
+                id: "cs_test_1",
+                mode: "subscription",
+                amount_total: 9900,
+                currency: "usd",
+                customer: "cus_1",
+                subscription: null,
+                customer_details: { email: "Jane@Example.com" },
+                metadata: { accountId: "acct_1", meta_event_id: "purchase_uuid1", meta_fbp: "fb.1.1.2", requestedPlanId: "growth", billing: "monthly" },
+              },
+            },
+          }),
+        },
+      });
+      try {
+        const response = await POST(req());
+        expect(response.status).toBe(200);
+        const metaCall = fetchSpy.mock.calls.find(([url]) => String(url).includes("graph.facebook.com"));
+        expect(metaCall).toBeDefined();
+        const body = JSON.parse(String((metaCall![1] as RequestInit).body));
+        expect(body.data[0]).toMatchObject({
+          event_name: "Purchase",
+          event_id: "purchase_uuid1",
+          action_source: "website",
+          custom_data: { value: 99, currency: "USD" },
+          user_data: { fbp: "fb.1.1.2" },
+        });
+      } finally {
+        fetchSpy.mockRestore();
+        delete process.env.META_PIXEL_ID;
+        delete process.env.META_CAPI_ACCESS_TOKEN;
+      }
+    });
+
+    it("still processes the webhook when Meta is unreachable", async () => {
+      process.env.META_PIXEL_ID = "px_1";
+      process.env.META_CAPI_ACCESS_TOKEN = "tok_1";
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("down"));
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      mocks.prisma.stripeEvent.findUnique.mockResolvedValue(null);
+      mocks.getStripeClient.mockReturnValue({
+        webhooks: {
+          constructEvent: vi.fn().mockReturnValue({
+            id: "evt_checkout2",
+            created: 1700000000,
+            type: "checkout.session.completed",
+            data: { object: { id: "cs_test_2", mode: "subscription", customer: "cus_1", subscription: null, metadata: { accountId: "acct_1" } } },
+          }),
+        },
+      });
+      try {
+        const response = await POST(req());
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toMatchObject({ received: true });
+      } finally {
+        fetchSpy.mockRestore();
+        warn.mockRestore();
+        delete process.env.META_PIXEL_ID;
+        delete process.env.META_CAPI_ACCESS_TOKEN;
+      }
+    });
+
+    it("makes no Meta call when env is unset", async () => {
+      const fetchSpy = vi.spyOn(globalThis, "fetch");
+      mocks.prisma.stripeEvent.findUnique.mockResolvedValue(null);
+      mocks.getStripeClient.mockReturnValue({
+        webhooks: {
+          constructEvent: vi.fn().mockReturnValue({
+            id: "evt_checkout3",
+            created: 1700000000,
+            type: "checkout.session.completed",
+            data: { object: { id: "cs_test_3", mode: "subscription", customer: "cus_1", subscription: null, metadata: { accountId: "acct_1" } } },
+          }),
+        },
+      });
+      try {
+        const response = await POST(req());
+        expect(response.status).toBe(200);
+        expect(fetchSpy).not.toHaveBeenCalled();
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    });
   });
 });

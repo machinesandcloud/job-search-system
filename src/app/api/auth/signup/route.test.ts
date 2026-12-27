@@ -43,6 +43,7 @@ describe("POST /api/auth/signup", () => {
     const body = await res.json();
     expect(body.ok).toBe(true);
     expect(body.user).toBeDefined();
+    expect(body.metaEventId).toBe("signup_user_abc");
     expect(mocks.createPlatformUser).toHaveBeenCalledWith(
       expect.objectContaining({ email: "jane@example.com", firstName: "Jane" })
     );

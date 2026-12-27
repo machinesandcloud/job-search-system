@@ -7,6 +7,7 @@ import { onUserSignedUp } from "@/lib/zoho-engine";
 import { sendNewUserNotification } from "@/lib/email";
 import { recordReferralSignup } from "@/lib/referral";
 import { enroll, sendNow } from "@/lib/email-sequences";
+import { getMetaRequestContext, sendMetaEvent } from "@/lib/meta-capi";
 
 export const maxDuration = 15;
 
@@ -61,7 +62,18 @@ export async function POST(request: Request) {
       console.error("[signup] welcome email failed for", email, err);
     }
 
-    const response = NextResponse.json({ ok: true, user: user.profile }, { status: 201 });
+    // Meta CompleteRegistration (no-op unless CAPI env is set). The browser fires the
+    // pixel event with the same id so Meta deduplicates the pair.
+    const metaEventId = `signup_${user.userId}`;
+    const metaContext = getMetaRequestContext(request);
+    await sendMetaEvent({
+      eventName: "CompleteRegistration",
+      eventId: metaEventId,
+      eventSourceUrl: request.headers.get("referer") || new URL("/signup", request.url).toString(),
+      user: { email, externalId: user.userId, ...metaContext },
+    });
+
+    const response = NextResponse.json({ ok: true, user: user.profile, metaEventId }, { status: 201 });
     return setCurrentUserSessionOnResponse(response, user.userId);
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "Unable to create account." }, { status: 409 });

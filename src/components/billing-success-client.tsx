@@ -3,6 +3,24 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { META_PIXEL_ID, trackMeta } from "@/lib/meta-pixel-client";
+
+/** Fires the pixel Purchase once per checkout session, with the webhook's CAPI event id. */
+async function trackMetaPurchase(sessionId: string | null) {
+  if (!META_PIXEL_ID || !sessionId) return;
+  const key = `zari_meta_purchase_${sessionId}`;
+  try {
+    if (window.sessionStorage.getItem(key)) return;
+    const res = await fetch(`/api/billing/meta-purchase?session_id=${encodeURIComponent(sessionId)}`, { cache: "no-store" });
+    if (!res.ok) return;
+    const data = (await res.json().catch(() => ({}))) as { ready?: boolean; eventId?: string; value?: number; currency?: string };
+    if (!data.ready || !data.eventId) return;
+    trackMeta("Purchase", { value: data.value, currency: data.currency || "USD" }, data.eventId);
+    window.sessionStorage.setItem(key, "1");
+  } catch {
+    /* tracking must never affect activation */
+  }
+}
 
 type BillingState = "checking" | "ready" | "celebrating" | "waiting" | "delayed" | "error";
 
@@ -137,6 +155,10 @@ export function BillingSuccessClient() {
     void confirmAccess();
     return () => { cancelled = true; };
   }, [router, sessionId]);
+
+  useEffect(() => {
+    if (state === "celebrating") void trackMetaPurchase(sessionId);
+  }, [state, sessionId]);
 
   const planMeta = planId ? (PLAN_FEATURES[planId] ?? null) : null;
   const displayPlanName = planName ?? (planId ? planId.charAt(0).toUpperCase() + planId.slice(1) : "your plan");

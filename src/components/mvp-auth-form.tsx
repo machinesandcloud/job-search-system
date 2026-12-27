@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ZariLogo } from "@/components/zari-logo";
+import { trackMeta } from "@/lib/meta-pixel-client";
 
 type AuthMode = "login" | "signup";
 
@@ -92,6 +93,7 @@ export function MvpAuthForm({ mode, authError = null }: { mode: AuthMode; authEr
     });
     const payload = await res.json().catch(() => ({}));
     if (!res.ok) { setSignErr(payload.error || "Unable to create account."); setSignLoad(false); return; }
+    if (typeof payload.metaEventId === "string") trackMeta("CompleteRegistration", {}, payload.metaEventId);
     router.push(onboardingPlanHref);
     router.refresh();
   }

@@ -6,6 +6,7 @@ import { OrganizationJsonLd, SoftwareAppJsonLd } from "@/components/json-ld";
 import { VisitorTracker } from "@/components/visitor-tracker";
 import { GlobalScrollReveal } from "@/components/global-scroll-reveal";
 import { ReferralCapture } from "@/components/referral-capture";
+import { MetaPixel } from "@/components/meta-pixel";
 
 const display = Sora({
   subsets: ["latin"],
@@ -125,6 +126,9 @@ export default function RootLayout({
         </Suspense>
         <Suspense fallback={null}>
           <ReferralCapture />
+        </Suspense>
+        <Suspense fallback={null}>
+          <MetaPixel />
         </Suspense>
         <GlobalScrollReveal />
         {children}

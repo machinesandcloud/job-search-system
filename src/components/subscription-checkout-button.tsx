@@ -2,6 +2,7 @@
 
 import type { CSSProperties } from "react";
 import { useState } from "react";
+import { trackMeta } from "@/lib/meta-pixel-client";
 
 export function SubscriptionCheckoutButton({
   label,
@@ -31,6 +32,13 @@ export function SubscriptionCheckoutButton({
       if (!res.ok || !data.url) {
         setError(data.error || "Unable to start checkout.");
         return;
+      }
+      if (typeof data.metaEventId === "string") {
+        trackMeta(
+          "InitiateCheckout",
+          { content_name: planId || "default", currency: "USD" },
+          data.metaEventId.replace(/^purchase_/, "checkout_"),
+        );
       }
       window.location.href = data.url;
     } catch {

@@ -1,4 +1,6 @@
+import { randomUUID } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
+import { getMetaRequestContext, isMetaCapiConfigured } from "@/lib/meta-capi";
 import { getStripeClient, getStripeSubscriptionPriceId } from "@/lib/stripe";
 import { ensureSameOrigin } from "@/lib/utils";
 import {
@@ -45,6 +47,22 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: message }, { status: 501 });
   }
 
+  // Meta attribution: the purchase event id is generated up front (session.id isn't known
+  // before create), stored in metadata for the webhook's CAPI Purchase, and returned to
+  // the browser so the success page fires the pixel Purchase with the same id.
+  // Nothing is added unless Meta tracking is configured.
+  const metaEnabled = isMetaCapiConfigured() || Boolean(process.env.NEXT_PUBLIC_META_PIXEL_ID);
+  const metaEventId = metaEnabled ? `purchase_${randomUUID()}` : null;
+  const metaMetadata: Record<string, string> = {};
+  if (metaEventId) {
+    const metaContext = getMetaRequestContext(request);
+    metaMetadata.meta_event_id = metaEventId;
+    if (metaContext.fbp) metaMetadata.meta_fbp = metaContext.fbp.slice(0, 500);
+    if (metaContext.fbc) metaMetadata.meta_fbc = metaContext.fbc.slice(0, 500);
+    if (metaContext.ip) metaMetadata.meta_client_ip = metaContext.ip.slice(0, 100);
+    if (metaContext.userAgent) metaMetadata.meta_client_ua = metaContext.userAgent.slice(0, 500);
+  }
+
   const session = await stripe.checkout.sessions.create({
     mode: "subscription",
     line_items: [{ price: priceId, quantity: 1 }],
@@ -58,6 +76,7 @@ export async function POST(request: NextRequest) {
       externalAuthId: identity.mvpUser?.id || identity.user.id,
       requestedPlanId: requestedPlanId || "default",
       billing: requestedBilling,
+      ...metaMetadata,
     },
     ...(existingSubscription?.stripeCustomerId
       ? { customer: existingSubscription.stripeCustomerId }
@@ -69,6 +88,7 @@ export async function POST(request: NextRequest) {
         externalAuthId: identity.mvpUser?.id || identity.user.id,
         requestedPlanId: requestedPlanId || "default",
         billing: requestedBilling,
+        ...metaMetadata,
       },
     },
   });
@@ -85,5 +105,5 @@ export async function POST(request: NextRequest) {
     },
   });
 
-  return NextResponse.json({ url: session.url, sessionId: session.id });
+  return NextResponse.json({ url: session.url, sessionId: session.id, metaEventId });
 }

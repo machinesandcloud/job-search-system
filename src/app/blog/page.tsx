@@ -15,7 +15,7 @@ export const metadata: Metadata = {
 const POSTS = [
   {
     slug: "best-ai-career-coach",
-    title: "Best AI Career Coach in 2025 — Honest Comparison",
+    title: "Best AI Career Coach — Honest Comparison",
     excerpt: "We tested every major AI career coaching tool. Here's how they compare on resume quality, interview prep, LinkedIn optimization, and actual job outcomes.",
     tag: "Comparison",
     readTime: "8 min read",

@@ -5,12 +5,12 @@ import { getCurrentUserId } from "@/lib/mvp/auth";
 import { ArticleJsonLd, BreadcrumbJsonLd } from "@/components/json-ld";
 
 export const metadata: Metadata = {
-  title: "Best AI Career Coach in 2025 — Honest Comparison",
+  title: "Best AI Career Coach — Honest Comparison",
   description:
-    "We tested every major AI career coaching tool in 2025. Here's an honest comparison of Zari, Kleo, Teal, Resume.io, and others — on resume quality, interview prep, LinkedIn optimization, and job outcomes.",
+    "We tested every major AI career coaching tool. Here's an honest comparison of Zari, Kleo, Teal, Resume.io, and others — on resume quality, interview prep, LinkedIn optimization, and job outcomes.",
   keywords: ["best AI career coach", "AI career coach comparison", "best career coaching AI", "Zari vs Kleo", "AI career coaching tools 2025", "top AI career coaches", "AI career coach review"],
   alternates: { canonical: "/blog/best-ai-career-coach" },
-  openGraph: { title: "Best AI Career Coach 2025 — Honest Comparison", description: "Tested every major AI career tool. Here's what actually works.", url: "/blog/best-ai-career-coach" },
+  openGraph: { title: "Best AI Career Coach — Honest Comparison", description: "Tested every major AI career tool. Here's what actually works.", url: "/blog/best-ai-career-coach" },
 };
 
 const BASE_URL = process.env.NEXT_PUBLIC_BASE_URL || "https://zaricoach.com";
@@ -20,12 +20,12 @@ export default async function BestAiCareerCoachPage() {
   return (
     <PageFrame authenticated={Boolean(userId)}>
       <ArticleJsonLd
-        title="Best AI Career Coach in 2025 — Honest Comparison"
-        description="We tested every major AI career coaching tool in 2025. Here's an honest comparison on resume quality, interview prep, LinkedIn optimization, and job outcomes."
+        title="Best AI Career Coach — Honest Comparison"
+        description="We tested every major AI career coaching tool. Here's an honest comparison on resume quality, interview prep, LinkedIn optimization, and job outcomes."
         url={`${BASE_URL}/blog/best-ai-career-coach`}
         datePublished="2025-05-01"
       />
-      <BreadcrumbJsonLd items={[{ name: "Home", url: BASE_URL }, { name: "Blog", url: `${BASE_URL}/blog` }, { name: "Best AI Career Coach 2025", url: `${BASE_URL}/blog/best-ai-career-coach` }]} />
+      <BreadcrumbJsonLd items={[{ name: "Home", url: BASE_URL }, { name: "Blog", url: `${BASE_URL}/blog` }, { name: "Best AI Career Coach", url: `${BASE_URL}/blog/best-ai-career-coach` }]} />
 
       <section className="relative overflow-hidden bg-[var(--dark)] pb-16 pt-14 text-white">
         <div className="pointer-events-none absolute inset-0 grid-pattern opacity-40" />
@@ -38,7 +38,7 @@ export default async function BestAiCareerCoachPage() {
             <span className="rounded-full bg-[var(--brand)]/20 px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-[#4361EE]">Comparison</span>
             <span className="text-[12px] text-white/35">8 min read · May 2025</span>
           </div>
-          <h1 className="mb-5 text-[2.4rem] font-extrabold leading-[1.1] tracking-[-0.03em] md:text-[3rem]">Best AI Career Coach in 2025 — Honest Comparison</h1>
+          <h1 className="mb-5 text-[2.4rem] font-extrabold leading-[1.1] tracking-[-0.03em] md:text-[3rem]">Best AI Career Coach — Honest Comparison</h1>
           <p className="text-[16px] leading-8 text-white/50">We tested every major AI career coaching tool available. Here's what we found.</p>
         </div>
       </section>
@@ -90,7 +90,7 @@ export default async function BestAiCareerCoachPage() {
             <p className="text-[15.5px] leading-8 text-[var(--muted)]">General-purpose AI tools can help with career coaching if you know how to prompt them well — but they have no session memory, no document context, no ATS knowledge, and no scoring frameworks. You&apos;re basically managing the coaching yourself. Zari is built on top of the same AI models, but purpose-built with the frameworks, memory, and structure that make coaching actually work.</p>
 
             <h2 className="mt-12 text-[1.9rem] font-extrabold tracking-tight text-[var(--ink)]">The verdict</h2>
-            <p className="text-[15.5px] leading-8 text-[var(--muted)]">If you want a tool that covers the full scope of career coaching — resume, LinkedIn, interviews, and strategy — with session memory and specific outputs you can actually use, Zari is the clear choice in 2025. It&apos;s also the only one with a meaningful free tier (one complete session per surface) that lets you experience the coaching before paying.</p>
+            <p className="text-[15.5px] leading-8 text-[var(--muted)]">If you want a tool that covers the full scope of career coaching — resume, LinkedIn, interviews, and strategy — with session memory and specific outputs you can actually use, Zari is the clear choice. It&apos;s also the only one with a meaningful free tier (one complete session per surface) that lets you experience the coaching before paying.</p>
             <p className="text-[15.5px] leading-8 text-[var(--muted)]">For narrow use cases — LinkedIn content creation (Kleo), job tracking (Teal), or resume formatting (Resume.io) — specialized tools can be useful complements. But if you&apos;re trying to land a job or get promoted, you need something that coaches across the full picture.</p>
 
             <div className="mt-12 rounded-2xl border border-[var(--brand)]/20 bg-[var(--brand)]/[0.04] p-6 text-center">

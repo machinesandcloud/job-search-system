@@ -107,7 +107,7 @@ export default async function HowToWriteResumeWithAiPage() {
           <div className="grid gap-4 sm:grid-cols-2">
             {[
               { href: "/blog/ats-resume-tips", title: "ATS Resume Tips: Beat the Filters", tag: "Resume" },
-              { href: "/blog/best-ai-career-coach", title: "Best AI Career Coach 2025 — Honest Comparison", tag: "Comparison" },
+              { href: "/blog/best-ai-career-coach", title: "Best AI Career Coach — Honest Comparison", tag: "Comparison" },
             ].map((a) => (
               <Link key={a.href} href={a.href} className="group rounded-2xl border border-[var(--border)] bg-white p-5 transition-all hover:-translate-y-0.5">
                 <span className="mb-2 inline-block rounded-full bg-[var(--brand)]/10 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#4361EE]">{a.tag}</span>
