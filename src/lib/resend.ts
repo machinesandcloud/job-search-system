@@ -20,6 +20,10 @@ export async function sendEmail(opts: {
   html: string;
   text?: string;
   unsubscribeUrl?: string;
+  /** Overrides FROM_EMAIL / REPLY_TO (e.g. coaching emails sent as the coaching team). */
+  from?: string;
+  replyTo?: string;
+  attachments?: Array<{ filename: string; content: string | Buffer; contentType?: string }>;
 }): Promise<void> {
   const resend = getResendClient();
 
@@ -34,12 +38,13 @@ export async function sendEmail(opts: {
   };
 
   const { error } = await resend.emails.send({
-    from: FROM_EMAIL,
-    replyTo: REPLY_TO,
+    from: opts.from ?? FROM_EMAIL,
+    replyTo: opts.replyTo ?? REPLY_TO,
     to: opts.to,
     subject: opts.subject,
     html: opts.html,
     ...(opts.text && { text: opts.text }),
+    ...(opts.attachments?.length && { attachments: opts.attachments }),
     headers,
   });
   if (error) throw new Error(`Resend error: ${error.message}`);

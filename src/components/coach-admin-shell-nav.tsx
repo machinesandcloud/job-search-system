@@ -17,7 +17,7 @@ const S = {
   iconInactive: "#484F58",
 };
 
-function NavIcon({ name, size = 16 }: { name: "home" | "tickets" | "users" | "sparkles" | "automation" | "revenue" | "video" | "visitors" | "gift" | "pipeline"; size?: number }) {
+function NavIcon({ name, size = 16 }: { name: "home" | "tickets" | "users" | "sparkles" | "automation" | "revenue" | "video" | "visitors" | "gift" | "pipeline" | "coaching"; size?: number }) {
   const props = { viewBox: "0 0 24 24", fill: "none" as const, stroke: "currentColor", strokeWidth: "1.75", strokeLinecap: "round" as const, strokeLinejoin: "round" as const, width: size, height: size, style: { display: "block", flexShrink: 0 } };
   switch (name) {
     case "home":
@@ -38,6 +38,8 @@ function NavIcon({ name, size = 16 }: { name: "home" | "tickets" | "users" | "sp
       return <svg {...props}><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z" /><circle cx="12" cy="12" r="3" /></svg>;
     case "pipeline":
       return <svg {...props}><path d="M3 4h18l-7 8v6l-4 2v-8L3 4Z" /></svg>;
+    case "coaching":
+      return <svg {...props}><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.4A8 8 0 1 1 21 12Z" /><path d="M8.5 11h7M8.5 14h4" /></svg>;
     case "gift":
       return <svg {...props}><path d="M20 12v10H4V12M22 7H2v5h20V7ZM12 22V7M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7ZM12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7Z" /></svg>;
   }
@@ -50,6 +52,7 @@ const NAV_ITEMS = [
   { href: "/coach-admin/revenue",          label: "Revenue",    icon: "revenue"    as const },
   { href: "/coach-admin/accounts",         label: "Accounts",   icon: "users"      as const },
   { href: "/coach-admin/grants",           label: "Grants",     icon: "gift"       as const },
+  { href: "/coach-admin/coaching",         label: "Coaching",   icon: "coaching"   as const },
   { href: "/coach-admin/tickets",          label: "Support",    icon: "tickets"    as const },
   { href: "/coach-admin/automation",       label: "Automation", icon: "automation" as const },
   { href: "/coach-admin/video-reviews",    label: "Reviews",    icon: "video"      as const },

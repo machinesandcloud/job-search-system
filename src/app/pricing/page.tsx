@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { MarketingSiteShell } from "@/components/marketing-site-shell";
 import { PricingSelectionContent } from "@/components/pricing-selection-content";
+import { PricingHumanCoachSection } from "@/components/pricing-human-coach-section";
 import { PRICING_PLANS } from "@/lib/pricing-catalog";
 import { getStripeSubscriptionPriceId } from "@/lib/stripe";
 import { getCurrentUserId } from "@/lib/mvp/auth";
@@ -31,6 +32,7 @@ export default async function PricingPage() {
         checkoutAvailability={checkoutAvailability}
         subtitle="Land jobs faster, get promoted sooner, and negotiate with confidence with the level of support that fits where you are now."
         showProof
+        afterPlans={<PricingHumanCoachSection />}
       />
     </MarketingSiteShell>
   );

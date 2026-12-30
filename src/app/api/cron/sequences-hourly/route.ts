@@ -3,10 +3,12 @@
 // 2. Sends due steps for time-sensitive sequences only (HOURLY_SEQUENCES); everything
 //    else keeps its daily 7am CT cadence. Steps are claimed atomically, so this can
 //    overlap the daily run without double-sending.
+// 3. Coaching: 24h session reminders and release of lapsed unpaid booking holds.
 
 import { NextResponse } from "next/server";
 import { HOURLY_SEQUENCES, processSequenceQueue } from "@/lib/email-sequences";
 import { sweepAbandonedCheckouts } from "@/lib/checkout-recovery";
+import { runCoachingHourly } from "@/lib/coaching/bookings";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -32,6 +34,13 @@ export async function GET(request: Request) {
   } catch (err) {
     console.error("[cron/sequences-hourly] queue error:", err);
     results.queueError = true;
+  }
+  try {
+    // 24h session reminders + release of lapsed unpaid booking holds.
+    results.coaching = await runCoachingHourly();
+  } catch (err) {
+    console.error("[cron/sequences-hourly] coaching error:", err);
+    results.coachingError = true;
   }
   return NextResponse.json({ ok: true, ...results });
 }

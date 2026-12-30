@@ -16,6 +16,7 @@ import { onSubscriptionChanged, onUserChurned, onPaymentFailed, onPaymentRecover
 import { processReferralConversion } from "@/lib/referral";
 import { getMetaPurchaseValue, sendMetaEvent } from "@/lib/meta-capi";
 import { cancelCheckoutRecovery, enrollCheckoutRecovery } from "@/lib/checkout-recovery";
+import { confirmCoachBookingFromCheckout, releaseHold } from "@/lib/coaching/bookings";
 
 export const runtime = "nodejs";
 
@@ -225,6 +226,19 @@ export async function POST(request: Request) {
       case "checkout.session.completed": {
         const session = event.data.object as Stripe.Checkout.Session;
 
+        // One-time 1:1 coaching session payment
+        if (session.mode === "payment" && session.metadata?.coachBooking === "true") {
+          accountId = session.metadata?.accountId || session.client_reference_id || null;
+          const result = await confirmCoachBookingFromCheckout(session);
+          if (result.status === "not_found") throw new Error("Coaching booking not found for checkout session.");
+          await logAppEvent("coach_booking_paid", {
+            accountId,
+            userId: session.metadata?.userId || null,
+            metadataJson: { sessionId: session.id, bookingId: result.bookingId, result: result.status, amountTotal: session.amount_total ?? null },
+          });
+          break;
+        }
+
         // One-time top-up payment
         if (session.mode === "payment" && session.metadata?.topup === "true") {
           accountId = await resolveAccountId({
@@ -304,6 +318,11 @@ export async function POST(request: Request) {
 
       case "checkout.session.expired": {
         const session = event.data.object as Stripe.Checkout.Session;
+        if (session.metadata?.coachBooking === "true" && session.metadata.bookingId) {
+          accountId = session.metadata.accountId || null;
+          await releaseHold(session.metadata.bookingId, "checkout_expired");
+          break;
+        }
         if (session.mode !== "subscription") {
           await prisma.stripeEvent.update({
             where: { stripeEventId: event.id },

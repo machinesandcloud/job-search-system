@@ -51,9 +51,11 @@ interface LayoutProps {
   badge?: React.ReactNode;
   unsubscribeUrl: string;
   children: React.ReactNode;
+  /** Account emails (coach replies, bookings): replaces the marketing unsubscribe footer. */
+  transactional?: boolean;
 }
 
-export function Layout({ preview, headline, badge, unsubscribeUrl, children }: LayoutProps) {
+export function Layout({ preview, headline, badge, unsubscribeUrl, children, transactional = false }: LayoutProps) {
   return (
     <Html lang="en">
       <Head>
@@ -189,10 +191,16 @@ export function Layout({ preview, headline, badge, unsubscribeUrl, children }: L
                   lineHeight: "1.75",
                   textAlign: "center",
                 }}>
-                  <Link href={unsubscribeUrl} style={{ color: colors.muted, textDecoration: "underline" }}>
-                    Unsubscribe
-                  </Link>
-                  {" · "}You received this because you signed up for Zari.
+                  {transactional ? (
+                    <>You received this because of activity on your Zari account.</>
+                  ) : (
+                    <>
+                      <Link href={unsubscribeUrl} style={{ color: colors.muted, textDecoration: "underline" }}>
+                        Unsubscribe
+                      </Link>
+                      {" · "}You received this because you signed up for Zari.
+                    </>
+                  )}
                   <br />
                   © {new Date().getFullYear()} Zari, Inc.{" · "}
                   <Link href={SITE_URL} style={{ color: colors.muted, textDecoration: "none" }}>

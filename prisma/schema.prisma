@@ -161,6 +161,8 @@ model User {
   phoneVerifications  PhoneVerification[]
   emailVerifications  EmailVerification[]
   attribution         UserAttribution?
+  coachThread         CoachThread?
+  coachBookings       CoachBooking[]
 }
 
 model Account {
@@ -694,4 +696,150 @@ model UserAttribution {
 
   @@index([source])
   @@index([createdAt])
+}
+
+// ─── Human coaching (Growth/Executive coach messages + bookable 1:1 sessions) ──
+// Additive tables only. Times are stored in UTC; availability windows are
+// expressed in US Central wall-clock minutes (America/Chicago).
+
+enum CoachBookingStatus {
+  held
+  paid
+  confirmed
+  completed
+  canceled
+  no_show
+}
+
+/// One thread per member with the Zari coaching team.
+model CoachThread {
+  id                   String         @id @default(uuid()) @db.Uuid
+  userId               String         @unique @db.Uuid
+  /// Oldest member message the coach has not answered yet (null = nothing waiting).
+  awaitingSince        DateTime?
+  /// Reply deadline for the oldest unanswered member message (business-day aware).
+  replyDueAt           DateTime?
+  /// Executive priority replies.
+  priority             Boolean        @default(false)
+  lastMessageAt        DateTime       @default(now())
+  memberLastReadAt     DateTime?
+  createdAt            DateTime       @default(now())
+  updatedAt            DateTime       @updatedAt
+  user                 User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages             CoachMessage[]
+
+  @@index([replyDueAt])
+  @@index([lastMessageAt])
+}
+
+model CoachMessage {
+  id               String       @id @default(uuid()) @db.Uuid
+  threadId         String       @db.Uuid
+  /// "member" | "coach"
+  authorType       String
+  /// Member user id, or the coach-admin user id that wrote the reply.
+  authorUserId     String?      @db.Uuid
+  authorEmail      String?
+  body             String       @db.Text
+  /// Member asked for a review: "resume" | "linkedin" | "interview_answer"
+  reviewKind       String?
+  /// "requested" | "used" | "declined" (null when not a review request)
+  reviewStatus     String?
+  createdAt        DateTime     @default(now())
+  thread           CoachThread  @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  reviewUsage      CoachReviewUsage?
+
+  @@index([threadId, createdAt])
+  @@index([reviewStatus])
+}
+
+/// A coach review counted against the monthly fair-use cap (period = US Central calendar month).
+model CoachReviewUsage {
+  id          String        @id @default(uuid()) @db.Uuid
+  userId      String        @db.Uuid
+  periodKey   String        // "2027-01"
+  kind        String
+  messageId   String?       @unique @db.Uuid
+  markedBy    String?
+  createdAt   DateTime      @default(now())
+  message     CoachMessage? @relation(fields: [messageId], references: [id], onDelete: SetNull)
+
+  @@index([userId, periodKey])
+}
+
+/// Weekly bookable window in US Central wall-clock time.
+model CoachAvailabilityWindow {
+  id          String   @id @default(uuid()) @db.Uuid
+  weekday     Int      // 0 = Sunday … 6 = Saturday
+  startMinute Int      // minutes after midnight, America/Chicago
+  endMinute   Int
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([weekday])
+}
+
+/// Small admin-editable settings (weekly cap, coach bio).
+model CoachSetting {
+  key       String   @id
+  value     Json
+  updatedBy String?
+  updatedAt DateTime @updatedAt
+}
+
+model CoachBooking {
+  id                      String             @id @default(uuid()) @db.Uuid
+  userId                  String             @db.Uuid
+  accountId               String?            @db.Uuid
+  /// "paid" | "included"
+  kind                    String
+  status                  CoachBookingStatus @default(held)
+  startsAt                DateTime
+  endsAt                  DateTime
+  durationMinutes         Int
+  /// Monday (US Central) of the booking week, e.g. "2027-01-04". Used for the weekly cap.
+  weekKey                 String
+  /// Set while the booking occupies its slot; cleared when canceled or a hold expires.
+  /// Unique so two bookings can never hold the same start time.
+  activeSlotKey           String?            @unique
+  planAtBooking           String?
+  priceCents              Int                @default(0)
+  stripeCheckoutSessionId String?            @unique
+  stripePaymentIntentId   String?
+  holdExpiresAt           DateTime?
+  meetingUrl              String?            @db.Text
+  memberNote              String?            @db.Text
+  /// Member's browser time zone at booking (for emails); coach side uses US Central.
+  memberTimeZone          String?
+  coachNote               String?            @db.Text
+  /// "none" | "requested" | "issued" | "not_eligible"
+  refundStatus            String             @default("none")
+  refundNote              String?            @db.Text
+  canceledAt              DateTime?
+  /// "member" | "coach" | "hold_expired" | "checkout_expired"
+  canceledBy              String?
+  confirmationSentAt      DateTime?
+  reminderSentAt          DateTime?
+  createdAt               DateTime           @default(now())
+  updatedAt               DateTime           @updatedAt
+  user                    User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  includedUsage           CoachIncludedSessionUsage?
+
+  @@index([userId, startsAt])
+  @@index([weekKey, status])
+  @@index([status, startsAt])
+  @@index([holdExpiresAt])
+}
+
+/// Executive included session: at most one per member per US Central calendar month.
+model CoachIncludedSessionUsage {
+  id         String       @id @default(uuid()) @db.Uuid
+  userId     String       @db.Uuid
+  periodKey  String       // "2027-01"
+  bookingId  String       @unique @db.Uuid
+  createdAt  DateTime     @default(now())
+  booking    CoachBooking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, periodKey])
 }

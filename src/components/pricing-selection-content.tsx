@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { HomeReviewWall } from "@/components/home-review-wall";
 import { PricingPlanCard } from "@/components/pricing-plan-card";
 import { Reveal } from "@/components/reveal";
@@ -15,6 +16,7 @@ export function PricingSelectionContent({
   titlePrimary = "One coach for every",
   titleAccent = "career move.",
   showProof = true,
+  afterPlans,
 }: {
   authenticated: boolean;
   checkoutAvailability: Record<PricingPlanId, boolean>;
@@ -23,6 +25,8 @@ export function PricingSelectionContent({
   titlePrimary?: string;
   titleAccent?: string;
   showProof?: boolean;
+  /** Optional section rendered between the plan cards and the proof wall. */
+  afterPlans?: ReactNode;
 }) {
   return (
     <main className="bg-white">
@@ -102,6 +106,8 @@ export function PricingSelectionContent({
           </Reveal>
         </div>
       </section>
+
+      {afterPlans}
 
       {showProof ? (
         <HomeReviewWall />

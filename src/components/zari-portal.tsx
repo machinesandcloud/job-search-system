@@ -19544,6 +19544,16 @@ export function ZariPortal({ viewer }: { viewer: PortalViewer }) {
               );
             });
           })()}
+          <div>
+            <div style={{ padding:"8px 8px 4px", fontSize:10, fontWeight:700, color:"var(--z-text3)", letterSpacing:"0.1em", textTransform:"uppercase" }}>Human coach</div>
+            <a href="/coaching" className="zari-nav-btn"
+              style={{ width:"100%", display:"flex", alignItems:"center", gap:9, padding:"8px 10px", borderRadius:8, color:"var(--z-text2)", fontSize:13.5, textDecoration:"none", boxShadow:"inset 3px 0 0 transparent" }}>
+              <span style={{ display:"flex", alignItems:"center", color:"var(--z-text3)" }}>
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" style={{width:18,height:18}}><path d="M17 10a7 7 0 01-10.2 6.2L3 17l.9-3.6A7 7 0 1117 10z"/><path d="M7 9h6M7 12h3.5"/></svg>
+              </span>
+              Your Zari coach
+            </a>
+          </div>
         </nav>
 
         {/* Bottom: account nav button + sign out */}

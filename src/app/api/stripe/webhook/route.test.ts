@@ -34,6 +34,8 @@ const mocks = vi.hoisted(() => ({
   isDatabaseReady: vi.fn().mockReturnValue(true),
   enrollCheckoutRecovery: vi.fn(),
   cancelCheckoutRecovery: vi.fn(),
+  confirmCoachBookingFromCheckout: vi.fn(),
+  releaseHold: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -74,6 +76,11 @@ vi.mock("@/lib/referral", () => ({
 vi.mock("@/lib/checkout-recovery", () => ({
   enrollCheckoutRecovery: mocks.enrollCheckoutRecovery,
   cancelCheckoutRecovery: mocks.cancelCheckoutRecovery,
+}));
+
+vi.mock("@/lib/coaching/bookings", () => ({
+  confirmCoachBookingFromCheckout: mocks.confirmCoachBookingFromCheckout,
+  releaseHold: mocks.releaseHold,
 }));
 
 import { POST } from "./route";
@@ -619,5 +626,48 @@ describe("stripe webhook route", () => {
       "checkout_completed",
       expect.objectContaining({ metadataJson: expect.objectContaining({ source: "facebook" }) })
     );
+  });
+
+  describe("1:1 coaching bookings", () => {
+    const coachReq = () =>
+      new Request("http://localhost:3000/api/stripe/webhook", { method: "POST", headers: { "stripe-signature": "sig" }, body: "{}" });
+
+    it("confirms the booking on checkout.session.completed and never treats it as a subscription", async () => {
+      mocks.prisma.stripeEvent.findUnique.mockResolvedValue(null);
+      mocks.confirmCoachBookingFromCheckout.mockResolvedValue({ status: "confirmed", bookingId: "bk1" });
+      const session = { id: "cs_coach", mode: "payment", payment_status: "paid", amount_total: 11900, metadata: { coachBooking: "true", bookingId: "bk1", accountId: "acct_1", userId: "user_1" } };
+      mocks.getStripeClient.mockReturnValue({
+        webhooks: { constructEvent: vi.fn().mockReturnValue({ id: "evt_coach", created: 1700000000, type: "checkout.session.completed", data: { object: session } }) },
+      });
+      const response = await POST(coachReq());
+      expect(response.status).toBe(200);
+      expect(mocks.confirmCoachBookingFromCheckout).toHaveBeenCalledWith(expect.objectContaining({ id: "cs_coach" }));
+      expect(mocks.syncStripeSubscriptionToAccount).not.toHaveBeenCalled();
+      expect(mocks.logAppEvent).toHaveBeenCalledWith("coach_booking_paid", expect.objectContaining({ accountId: "acct_1" }));
+      expect(mocks.prisma.stripeEvent.update).toHaveBeenLastCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "processed" }) }));
+    });
+
+    it("marks the event failed (so Stripe retries) when the booking is unknown", async () => {
+      mocks.prisma.stripeEvent.findUnique.mockResolvedValue(null);
+      mocks.confirmCoachBookingFromCheckout.mockResolvedValue({ status: "not_found", bookingId: "bk_missing" });
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      mocks.getStripeClient.mockReturnValue({
+        webhooks: { constructEvent: vi.fn().mockReturnValue({ id: "evt_coach2", type: "checkout.session.completed", data: { object: { id: "cs_x", mode: "payment", metadata: { coachBooking: "true", bookingId: "bk_missing" } } } }) },
+      });
+      const response = await POST(coachReq());
+      errorSpy.mockRestore();
+      expect(response.status).toBe(500);
+    });
+
+    it("releases the hold when the booking checkout expires", async () => {
+      mocks.prisma.stripeEvent.findUnique.mockResolvedValue(null);
+      mocks.getStripeClient.mockReturnValue({
+        webhooks: { constructEvent: vi.fn().mockReturnValue({ id: "evt_coach3", type: "checkout.session.expired", data: { object: { id: "cs_y", mode: "payment", metadata: { coachBooking: "true", bookingId: "bk2" } } } }) },
+      });
+      const response = await POST(coachReq());
+      expect(response.status).toBe(200);
+      expect(mocks.releaseHold).toHaveBeenCalledWith("bk2", "checkout_expired");
+      expect(mocks.enrollCheckoutRecovery).not.toHaveBeenCalled();
+    });
   });
 });

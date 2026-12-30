@@ -10,6 +10,7 @@ const PROTECTED_PREFIXES = [
   "/admin",
   "/portal",
   "/billing",
+  "/coaching",
 ];
 
 // Only checks cookie presence — full DB validation happens per-page via getCurrentUserId().
@@ -43,5 +44,6 @@ export const config = {
     "/admin/:path*",
     "/portal/:path*",
     "/billing/:path*",
+    "/coaching/:path*",
   ],
 };
