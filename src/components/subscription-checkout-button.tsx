@@ -28,7 +28,7 @@ export function SubscriptionCheckoutButton({
 
   return (
     <div className="mt-8">
-      <button type="button" onClick={handleClick} disabled={loading} className={className} style={buttonStyle}>
+      <button type="button" onClick={handleClick} disabled={loading} className={className} style={buttonStyle} data-track={`checkout-${planId || "default"}`}>
         {loading ? "Redirecting..." : `${label} →`}
       </button>
       {error ? <p className="mt-3 text-center text-xs text-amber-300">{error}</p> : null}

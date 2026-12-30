@@ -12,6 +12,7 @@ import { onUserSignedUp } from "@/lib/zoho-engine";
 import { recordReferralSignup } from "@/lib/referral";
 import { enroll, sendNow } from "@/lib/email-sequences";
 import { readAttributionFromRequest, saveUserAttribution } from "@/lib/attribution-server";
+import { linkVisitorToUser } from "@/lib/visitor-link";
 import { getMetaRequestContext, sendMetaEvent } from "@/lib/meta-capi";
 
 export const maxDuration = 15;
@@ -98,6 +99,8 @@ export async function GET(request: Request) {
       lastName: profile.family_name || null,
       name: profile.name || null,
     });
+
+    await linkVisitorToUser(request, auth.userId);
 
     if (auth.isNewUser) {
       // Attribution: cookie on this host first, else what the start route carried in state.

@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { ZariLogo } from "@/components/zari-logo";
 import { trackMeta } from "@/lib/meta-pixel-client";
+import { track } from "@/lib/track-client";
+import { charsBucket, scoreBucket } from "@/lib/visitor-analytics";
 import { PRICING_PLANS } from "@/lib/pricing-catalog";
 import {
   INTERVIEW_QUESTIONS,
@@ -76,6 +78,7 @@ function CopyButton({ text }: { text: string }) {
   return (
     <button
       type="button"
+      data-track="try-copy-result"
       onClick={() => {
         void navigator.clipboard?.writeText(text).then(() => {
           setCopied(true);
@@ -137,6 +140,9 @@ export function TryLander({ tool }: { tool: TryTool }) {
       tool === "interview-score" ? { tool, question, answer }
       : tool === "resume-rewrite" ? { tool, bullet }
       : { tool, headline, about };
+    // Funnel analytics: lengths as buckets only, never the text itself.
+    const mainLength = tool === "interview-score" ? answer.length : tool === "resume-rewrite" ? bullet.length : headline.length;
+    track("try_submit", { k: tool, v: charsBucket(mainLength), ...(tool === "linkedin-headline" ? { about: charsBucket(about.length) } : {}) });
     try {
       const res = await fetch("/api/try", {
         method: "POST",
@@ -145,13 +151,17 @@ export function TryLander({ tool }: { tool: TryTool }) {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.result) {
+        const kind = res.status === 429 ? "rate_limit" : data.fallback ? "fallback" : res.status === 400 ? "validation" : "server";
+        track("try_error", { k: kind, tool, status: res.status });
         setError(data.error || "Something went wrong. Please try again.");
         return;
       }
+      track("try_result", { k: tool, v: tool === "interview-score" ? scoreBucket(data.result?.score) ?? "ok" : "ok" });
       setResult(data.result);
       setResultToken(typeof data.resultToken === "string" ? data.resultToken : null);
       requestAnimationFrame(() => document.getElementById("try-result")?.scrollIntoView({ behavior: "smooth", block: "start" }));
     } catch {
+      track("try_error", { k: "network", tool });
       setError("We couldn't reach Zari. Check your connection and try again.");
     } finally {
       setLoading(false);
@@ -167,11 +177,11 @@ export function TryLander({ tool }: { tool: TryTool }) {
       {/* Minimal header: ad landers keep the visitor on the task */}
       <header className="absolute inset-x-0 top-0 z-20">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-5 py-4 md:px-6 md:py-5">
-          <Link href="/" className="flex items-center gap-2 no-underline">
+          <Link href="/" data-track="try-header-logo" className="flex items-center gap-2 no-underline">
             <ZariLogo size={28} />
             <span className="text-[19px] font-extrabold tracking-[-0.04em]" style={{ color: "#fff" }}>Zari</span>
           </Link>
-          <Link href="/login" className="text-[13.5px] font-semibold transition hover:opacity-100" style={{ color: "rgba(255,255,255,0.75)" }}>
+          <Link href="/login" data-track="try-header-signin" className="text-[13.5px] font-semibold transition hover:opacity-100" style={{ color: "rgba(255,255,255,0.75)" }}>
             Sign in
           </Link>
         </div>
@@ -179,10 +189,10 @@ export function TryLander({ tool }: { tool: TryTool }) {
 
       <main className="flex-1">
         {/* Hero + tool */}
-        <section className="relative overflow-hidden bg-[var(--dark)] pb-14 pt-24 text-white md:pb-24 md:pt-32">
+        <section data-track-section="hero" className="relative overflow-hidden bg-[var(--dark)] pb-14 pt-24 text-white md:pb-24 md:pt-32">
           <div className="pointer-events-none absolute inset-0 grid-pattern opacity-40" />
           <div className="relative mx-auto grid max-w-6xl gap-10 px-5 md:grid-cols-[1fr_1.05fr] md:items-start md:px-6">
-            <div className="md:pt-6">
+            <div className="md:pt-6" data-track-section="hero-copy">
               <div className="mb-5 inline-flex items-center rounded-full border border-white/10 bg-white/[0.05] px-3.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-white/60">
                 {copy.eyebrow}
               </div>
@@ -200,8 +210,8 @@ export function TryLander({ tool }: { tool: TryTool }) {
             </div>
 
             {/* Tool card */}
-            <div className="rounded-[22px] border border-white/10 bg-white p-5 text-[var(--ink)] shadow-[0_30px_80px_rgba(0,0,0,0.35)] md:p-7">
-              <form onSubmit={submit} className="space-y-4">
+            <div data-track-section="tool" className="rounded-[22px] border border-white/10 bg-white p-5 text-[var(--ink)] shadow-[0_30px_80px_rgba(0,0,0,0.35)] md:p-7">
+              <form onSubmit={submit} className="space-y-4" data-track-form="try">
                 {tool === "interview-score" && (
                   <>
                     <div>
@@ -209,8 +219,12 @@ export function TryLander({ tool }: { tool: TryTool }) {
                       <div className="relative">
                         <select
                           id="try-question"
+                          data-track-field="question"
                           value={question}
-                          onChange={(e) => setQuestion(e.target.value)}
+                          onChange={(e) => {
+                            setQuestion(e.target.value);
+                            track("try_question", { k: String(INTERVIEW_QUESTIONS.indexOf(e.target.value as (typeof INTERVIEW_QUESTIONS)[number])) });
+                          }}
                           className={`${fieldClass} appearance-none pr-10`}
                         >
                           {INTERVIEW_QUESTIONS.map((q) => (
@@ -224,6 +238,7 @@ export function TryLander({ tool }: { tool: TryTool }) {
                       <label htmlFor="try-answer" className={labelClass}>Your answer</label>
                       <textarea
                         id="try-answer"
+                        data-track-field="answer"
                         value={answer}
                         onChange={(e) => setAnswer(e.target.value)}
                         maxLength={TRY_LIMITS.answer}
@@ -241,6 +256,7 @@ export function TryLander({ tool }: { tool: TryTool }) {
                     <label htmlFor="try-bullet" className={labelClass}>One resume bullet</label>
                     <textarea
                       id="try-bullet"
+                      data-track-field="bullet"
                       value={bullet}
                       onChange={(e) => setBullet(e.target.value)}
                       maxLength={TRY_LIMITS.bullet}
@@ -258,6 +274,7 @@ export function TryLander({ tool }: { tool: TryTool }) {
                       <label htmlFor="try-headline" className={labelClass}>Current headline</label>
                       <input
                         id="try-headline"
+                        data-track-field="headline"
                         value={headline}
                         onChange={(e) => setHeadline(e.target.value)}
                         maxLength={TRY_LIMITS.headline}
@@ -271,6 +288,7 @@ export function TryLander({ tool }: { tool: TryTool }) {
                       </label>
                       <textarea
                         id="try-about"
+                        data-track-field="about"
                         value={about}
                         onChange={(e) => setAbout(e.target.value)}
                         maxLength={TRY_LIMITS.about}
@@ -290,6 +308,7 @@ export function TryLander({ tool }: { tool: TryTool }) {
 
                 <button
                   type="submit"
+                  data-track="try-submit"
                   disabled={loading}
                   className="flex h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-[#4361EE] text-[15px] font-bold text-white shadow-[0_8px_30px_rgba(67,97,238,0.35)] transition hover:bg-[#3451D1] disabled:cursor-not-allowed disabled:opacity-70"
                 >
@@ -301,13 +320,14 @@ export function TryLander({ tool }: { tool: TryTool }) {
               </form>
 
               {result && (
-                <div id="try-result" className="mt-6 scroll-mt-6 border-t border-[var(--border)] pt-6">
+                <div id="try-result" data-track-section="result" className="mt-6 scroll-mt-6 border-t border-[var(--border)] pt-6">
                   <ResultView tool={tool} result={result} />
-                  <div className="mt-6 rounded-2xl bg-[var(--bg-alt)] p-5">
+                  <div className="mt-6 rounded-2xl bg-[var(--bg-alt)] p-5" data-track-section="unlock">
                     <p className="text-[15px] font-bold text-[var(--ink)]">{copy.unlockTitle}</p>
                     <p className="mt-1.5 text-[13.5px] leading-6 text-[var(--ink-2)]">{copy.unlockBody}</p>
                     <Link
                       href={signupHref}
+                      data-track="try-signup-result"
                       className="mt-4 flex h-12 w-full items-center justify-center rounded-xl bg-[#4361EE] text-[14.5px] font-bold text-white transition hover:bg-[#3451D1]"
                       style={{ color: "#fff" }}
                     >
@@ -322,7 +342,7 @@ export function TryLander({ tool }: { tool: TryTool }) {
         </section>
 
         {/* Pricing */}
-        <section className="bg-[var(--bg-alt)] py-14 md:py-20">
+        <section data-track-section="pricing" className="bg-[var(--bg-alt)] py-14 md:py-20">
           <div className="mx-auto max-w-4xl px-5 md:px-6">
             <div className="mb-3 text-center text-[12px] font-bold uppercase tracking-[0.15em] text-[#4361EE]">Pricing, up front</div>
             <h2 className="text-center text-[1.75rem] font-extrabold tracking-[-0.03em] md:text-[2.2rem]">Start free. Upgrade only if it helps.</h2>
@@ -334,6 +354,7 @@ export function TryLander({ tool }: { tool: TryTool }) {
               {PLANS.map((plan) => (
                 <div
                   key={plan.id}
+                  data-track-section={`plan-${plan.id}`}
                   className={`rounded-2xl border bg-white p-6 ${plan.featured ? "border-[#4361EE] shadow-[0_12px_40px_rgba(67,97,238,0.14)]" : "border-[var(--border)]"}`}
                 >
                   <div className="flex items-center justify-between gap-3">
@@ -368,6 +389,7 @@ export function TryLander({ tool }: { tool: TryTool }) {
             <div className="mt-9 text-center">
               <Link
                 href={signupHref}
+                data-track="try-signup-pricing"
                 className="inline-flex h-12 items-center justify-center rounded-xl bg-[#4361EE] px-8 text-[14.5px] font-bold text-white transition hover:bg-[#3451D1]"
                 style={{ color: "#fff" }}
               >
@@ -378,12 +400,12 @@ export function TryLander({ tool }: { tool: TryTool }) {
         </section>
       </main>
 
-      <footer className="border-t border-[var(--border)] bg-white">
+      <footer data-track-section="footer" className="border-t border-[var(--border)] bg-white">
         <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 px-5 py-6 text-[12.5px] text-[var(--muted)] sm:flex-row md:px-6">
           <p>We use what you paste only to generate your result.</p>
           <div className="flex gap-5">
-            <Link href="/privacy" className="hover:text-[var(--ink)]">Privacy</Link>
-            <Link href="/terms" className="hover:text-[var(--ink)]">Terms</Link>
+            <Link href="/privacy" data-track="try-footer-privacy" className="hover:text-[var(--ink)]">Privacy</Link>
+            <Link href="/terms" data-track="try-footer-terms" className="hover:text-[var(--ink)]">Terms</Link>
           </div>
         </div>
       </footer>
@@ -399,9 +421,11 @@ function EmailResultForm({ tool, resultToken }: { tool: TryTool; resultToken: st
   async function send(event: React.FormEvent) {
     event.preventDefault();
     if (!email.includes("@")) {
+      track("field_error", { k: "try-email.email", v: "invalid" });
       setError("Enter a valid email address.");
       return;
     }
+    track("lead_submit", { k: tool });
     setState("sending");
     setError(null);
     try {
@@ -412,13 +436,16 @@ function EmailResultForm({ tool, resultToken }: { tool: TryTool; resultToken: st
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
+        track("lead_error", { k: res.status === 429 ? "rate_limit" : res.status === 400 ? "validation" : "server", tool, status: res.status });
         setError(data.error || "We couldn't send that. Please try again.");
         setState("idle");
         return;
       }
+      track("lead_success", { k: tool });
       trackMeta("Lead", { content_name: `try-${tool}`, content_category: "try_result_email" });
       setState("sent");
     } catch {
+      track("lead_error", { k: "network", tool });
       setError("We couldn't reach Zari. Check your connection and try again.");
       setState("idle");
     }
@@ -433,13 +460,14 @@ function EmailResultForm({ tool, resultToken }: { tool: TryTool; resultToken: st
   }
 
   return (
-    <form onSubmit={send} className="mt-4 border-t border-[var(--border)] pt-4" noValidate>
+    <form onSubmit={send} className="mt-4 border-t border-[var(--border)] pt-4" noValidate data-track-form="try-email" data-track-section="email-result">
       <label htmlFor={`try-email-${tool}`} className="block text-[13.5px] font-bold text-[var(--ink)]">
         Not ready for an account? Email me my full result
       </label>
       <div className="mt-2 flex flex-col gap-2 sm:flex-row">
         <input
           id={`try-email-${tool}`}
+          data-track-field="email"
           type="email"
           inputMode="email"
           autoComplete="email"
@@ -453,6 +481,7 @@ function EmailResultForm({ tool, resultToken }: { tool: TryTool; resultToken: st
         />
         <button
           type="submit"
+          data-track="try-email-submit"
           disabled={state === "sending"}
           className="h-12 shrink-0 rounded-xl border-[1.5px] border-[#4361EE] bg-white px-5 text-[14px] font-bold text-[#4361EE] transition hover:bg-[var(--brand-light)] disabled:cursor-not-allowed disabled:opacity-70"
         >
@@ -462,7 +491,7 @@ function EmailResultForm({ tool, resultToken }: { tool: TryTool; resultToken: st
       {error && <p role="alert" className="mt-2 text-[13px] text-amber-800">{error}</p>}
       <p className="mt-2 text-[12px] leading-5 text-[var(--muted)]">
         We&apos;ll email you this result plus a few short job-search tips from Zari. Unsubscribe in one click, anytime.{" "}
-        <Link href="/privacy" className="underline hover:text-[var(--ink)]">Privacy</Link>
+        <Link href="/privacy" data-track="try-email-privacy" className="underline hover:text-[var(--ink)]">Privacy</Link>
       </p>
     </form>
   );

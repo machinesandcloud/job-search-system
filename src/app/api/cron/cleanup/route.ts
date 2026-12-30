@@ -17,8 +17,9 @@ export async function POST(request: Request) {
   }
 
   const now = new Date();
-  const ninetyDaysAgo = new Date(now.getTime() - 90 * 86_400_000);
   const thirtyDaysAgo = new Date(now.getTime() - 30 * 86_400_000);
+  // Visitor analytics retention: 180 days (sessions cascade to page views + events).
+  const visitorRetentionCutoff = new Date(now.getTime() - 180 * 86_400_000);
 
   const [sessions, resetTokens, phoneVerifications, oldVisitorSessions, processedStripeEvents] = await Promise.all([
     prisma.appSession.deleteMany({ where: { expiresAt: { lt: now } } }),
@@ -31,7 +32,7 @@ export async function POST(request: Request) {
       },
     }),
     prisma.phoneVerification.deleteMany({ where: { expiresAt: { lt: now } } }),
-    prisma.visitorSession.deleteMany({ where: { lastSeenAt: { lt: ninetyDaysAgo } } }),
+    prisma.visitorSession.deleteMany({ where: { lastSeenAt: { lt: visitorRetentionCutoff } } }),
     prisma.stripeEvent.deleteMany({
       where: {
         status: { in: ["processed", "skipped"] },

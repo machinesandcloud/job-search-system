@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getPricingPlanById, type PricingPlanId } from "@/lib/pricing-catalog";
 import { startSubscriptionCheckout } from "@/lib/checkout-client";
+import { track } from "@/lib/track-client";
 
 export type UpgradeNotice = {
   requiredPlanId: string;
@@ -38,6 +39,11 @@ export function UpgradePaywallModal({
   const accent = plan.id === "executive" ? "#D97706" : "#2563EB";
 
   useEffect(() => {
+    track("paywall_view", { k: plan.id, attempted: notice.attempted?.slice(0, 60) || undefined, paid: isPaid });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
     buttonRef.current?.focus();
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", onKey);
@@ -51,7 +57,7 @@ export function UpgradePaywallModal({
     }
     setLoading(true);
     setError(null);
-    const message = await startSubscriptionCheckout(plan.id);
+    const message = await startSubscriptionCheckout(plan.id, "monthly", "paywall");
     if (message) {
       setError(message);
       setLoading(false);
@@ -62,6 +68,7 @@ export function UpgradePaywallModal({
 
   return (
     <div className="zari-paywall" role="dialog" aria-modal="true" aria-labelledby="zari-paywall-title"
+      data-track-section="paywall-modal" data-track-form="paywall"
       style={{ position: "fixed", inset: 0, zIndex: 9999, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
       <div style={{ position: "absolute", inset: 0, background: "rgba(8,12,24,0.62)", backdropFilter: "blur(4px)" }} onClick={onClose} />
       <div className="zari-paywall-card" style={{
@@ -70,7 +77,7 @@ export function UpgradePaywallModal({
         boxShadow: "0 32px 80px rgba(0,0,0,0.35)", border: "1px solid var(--z-bd, #E4E6EA)",
       }}>
         <div style={{ height: 4, background: `linear-gradient(90deg, ${accent}, #60A5FA)` }} />
-        <button type="button" onClick={onClose} aria-label="Close"
+        <button type="button" onClick={onClose} aria-label="Close" data-track="paywall-close"
           style={{ position: "absolute", top: 14, right: 14, width: 32, height: 32, borderRadius: 9, border: "1px solid var(--z-bd, #E4E6EA)", background: "var(--z-raise, #F7F8FA)", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--z-text2, #52535A)" }}>
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" style={{ width: 11, height: 11 }}><path d="M3 3l10 10M13 3L3 13" strokeLinecap="round" /></svg>
         </button>
@@ -108,7 +115,7 @@ export function UpgradePaywallModal({
             </ul>
           </div>
 
-          <button ref={buttonRef} type="button" onClick={upgrade} disabled={loading}
+          <button ref={buttonRef} type="button" onClick={upgrade} disabled={loading} data-track={isPaid ? "paywall-switch-plan" : "paywall-upgrade"}
             style={{ width: "100%", minHeight: 50, fontSize: 15, fontWeight: 800, borderRadius: 13, border: "none", background: accent, color: "#fff", cursor: loading ? "default" : "pointer", boxShadow: `0 8px 24px ${accent}40`, opacity: loading ? 0.75 : 1 }}>
             {loading ? "Opening secure checkout…" : isPaid ? `Switch to ${plan.name} →` : `Get ${plan.name} for ${plan.price}/mo →`}
           </button>
@@ -117,7 +124,7 @@ export function UpgradePaywallModal({
             Monthly means monthly. Cancel anytime from Billing.
           </p>
           <div style={{ marginTop: 6, textAlign: "center" }}>
-            <button type="button" onClick={onClose} style={{ fontSize: 13, color: "var(--z-text3, #818285)", background: "none", border: "none", cursor: "pointer", fontWeight: 600, padding: "8px 12px" }}>
+            <button type="button" onClick={onClose} data-track="paywall-not-now" style={{ fontSize: 13, color: "var(--z-text3, #818285)", background: "none", border: "none", cursor: "pointer", fontWeight: 600, padding: "8px 12px" }}>
               Not now
             </button>
           </div>

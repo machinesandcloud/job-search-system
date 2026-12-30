@@ -26,7 +26,7 @@ export function PricingSelectionContent({
 }) {
   return (
     <main className="bg-white">
-      <section className="relative overflow-hidden px-6 pb-10 pt-16 md:px-8 md:pb-14 md:pt-24">
+      <section data-track-section="pricing-hero" className="relative overflow-hidden px-6 pb-10 pt-16 md:px-8 md:pb-14 md:pt-24">
         <div className="pointer-events-none absolute inset-0 overflow-hidden">
           <div className="absolute left-1/2 top-2 h-[28rem] w-[72rem] -translate-x-1/2 rounded-full bg-[radial-gradient(circle,rgba(67,97,238,0.08),transparent_62%)] blur-[36px]" />
           <div className="absolute -left-24 top-8 h-[22rem] w-[22rem] rounded-full bg-[rgba(67,97,238,0.06)] blur-[110px]" />
@@ -81,7 +81,7 @@ export function PricingSelectionContent({
         </div>
       </section>
 
-      <section className="px-6 pb-20 pt-2 md:px-8">
+      <section data-track-section="pricing-plans" className="px-6 pb-20 pt-2 md:px-8">
         <div className="mx-auto max-w-[1220px]">
           <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
             {PRICING_PLANS.map((plan) => (

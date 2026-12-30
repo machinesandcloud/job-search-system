@@ -2,6 +2,7 @@ import { notFound, redirect } from "next/navigation";
 import Link from "next/link";
 import { getCoachAdminSession } from "@/lib/coach-admin-auth";
 import { isDatabaseReady, prisma } from "@/lib/db";
+import { demoVisitorSession } from "@/lib/ads-report-demo";
 
 const _regionNames = (typeof Intl !== "undefined" && "DisplayNames" in Intl)
   ? new Intl.DisplayNames(["en"], { type: "region" })
@@ -11,7 +12,7 @@ function countryName(code?: string | null): string | null {
   try { return _regionNames?.of(code) ?? code; } catch { return code; }
 }
 
-type Props = { params: Promise<{ sessionId: string }> };
+type Props = { params: Promise<{ sessionId: string }>; searchParams: Promise<{ demo?: string }> };
 
 function fmtDate(v?: Date | null): string {
   if (!v) return "—";
@@ -48,6 +49,13 @@ function eventIcon(type: string): string {
     case "form_submit": return "✅";
     case "rage_click":  return "😤";
     case "copy":        return "📋";
+    case "section_view": return "▣";
+    case "field_focus": case "field_input": return "✎";
+    case "dead_click":  return "∅";
+    case "js_error": case "field_error": case "try_error": case "lead_error": case "signup_error": case "checkout_error": return "!";
+    case "try_submit": case "try_result": case "try_question": return "▶";
+    case "lead_submit": case "lead_success": case "signup_step": case "signup_submit": case "signup_success": return "✓";
+    case "paywall_view": case "checkout_click": return "$";
     default:            return "•";
   }
 }
@@ -60,6 +68,13 @@ function eventColor(type: string): string {
     case "form_submit": return "#22C55E";
     case "rage_click":  return "#EF4444";
     case "copy":        return "#F97316";
+    case "section_view": return "#64748B";
+    case "field_focus": case "field_input": return "#06B6D4";
+    case "dead_click":  return "#D97706";
+    case "js_error": case "field_error": case "try_error": case "lead_error": case "signup_error": case "checkout_error": return "#EF4444";
+    case "try_submit": case "try_result": case "try_question": return "#2563EB";
+    case "lead_submit": case "lead_success": case "signup_step": case "signup_submit": case "signup_success": return "#22C55E";
+    case "paywall_view": case "checkout_click": return "#16A34A";
     default:            return "var(--ca-text3)";
   }
 }
@@ -68,7 +83,9 @@ function eventDesc(type: string, data: Record<string, unknown>): string {
   switch (type) {
     case "click": {
       const parts: string[] = [];
+      if (data.k)       parts.push(`[${String(data.k)}]`);
       if (data.element) parts.push(String(data.element));
+      if (data.el)      parts.push(String(data.el));
       if (data.text)    parts.push(`"${String(data.text)}"`);
       if (data.href)    parts.push(`→ ${String(data.href)}`);
       return parts.join(" ") || "click";
@@ -76,9 +93,14 @@ function eventDesc(type: string, data: Record<string, unknown>): string {
     case "scroll":      return `Scrolled ${data.depth ?? "?"}%`;
     case "form_start":  return `Form start${data.form ? ` "${data.form}"` : ""} · field: ${data.field ?? "?"}`;
     case "form_submit": return `Form submit${data.form ? ` "${data.form}"` : ""}`;
-    case "rage_click":  return `Rage clicked ${data.count ?? "?"} times`;
-    case "copy":        return `Copied ${data.length ?? "?"} chars${data.preview ? ` · "${String(data.preview)}"` : ""}`;
-    default:            return JSON.stringify(data).slice(0, 120);
+    case "rage_click":  return `Rage clicked ${data.count ?? data.n ?? "?"} times${data.k ? ` on ${String(data.k)}` : ""}`;
+    case "copy":        return `Copied ${data.length ?? data.n ?? "?"} chars`;
+    default: {
+      // v2 events: k = what (section, field, CTA, error kind), v = bucket
+      const parts = [data.k, data.v].filter((x) => x !== undefined && x !== null && x !== "").map(String);
+      const rest = Object.entries(data).filter(([key]) => !["k", "v"].includes(key)).map(([key, val]) => `${key}: ${String(val)}`);
+      return [...parts, ...rest].join(" · ").slice(0, 160) || type;
+    }
   }
 }
 
@@ -109,34 +131,40 @@ function CardHeader({ title, right }: { title: string; right?: React.ReactNode }
   );
 }
 
-export default async function VisitorDetailPage({ params }: Props) {
+export default async function VisitorDetailPage({ params, searchParams }: Props) {
   const adminSession = await getCoachAdminSession();
   if (!adminSession) redirect("/coach-admin");
 
-  if (!isDatabaseReady()) notFound();
-
   const { sessionId } = await params;
+  // Sample session only outside production, for screenshots without a database.
+  const demo = process.env.NODE_ENV !== "production" && (await searchParams).demo === "1";
 
-  const visitorSession = await prisma.visitorSession.findUnique({
-    where: { id: sessionId },
-    include: {
-      pageViews: { orderBy: { createdAt: "asc" } },
-      events:    { orderBy: { createdAt: "asc" }, take: 500 },
-    },
-  });
+  if (!demo && !isDatabaseReady()) notFound();
+
+  const visitorSession = demo
+    ? demoVisitorSession(sessionId)
+    : await prisma.visitorSession.findUnique({
+        where: { id: sessionId },
+        include: {
+          pageViews: { orderBy: { createdAt: "asc" } },
+          events:    { orderBy: { createdAt: "asc" }, take: 500 },
+        },
+      });
 
   if (!visitorSession) notFound();
 
   // All sessions for this same visitorId — tells us if they're returning
-  const [totalSessionCount, otherSessions] = await Promise.all([
-    prisma.visitorSession.count({ where: { visitorId: visitorSession.visitorId } }),
-    prisma.visitorSession.findMany({
-      where: { visitorId: visitorSession.visitorId, id: { not: sessionId } },
-      orderBy: { firstSeenAt: "desc" },
-      take: 20,
-      include: { _count: { select: { pageViews: true } } },
-    }),
-  ]);
+  const [totalSessionCount, otherSessions] = demo
+    ? [1, []]
+    : await Promise.all([
+        prisma.visitorSession.count({ where: { visitorId: visitorSession.visitorId } }),
+        prisma.visitorSession.findMany({
+          where: { visitorId: visitorSession.visitorId, id: { not: sessionId } },
+          orderBy: { firstSeenAt: "desc" },
+          take: 20,
+          include: { _count: { select: { pageViews: true } } },
+        }),
+      ]);
 
   const isReturning = totalSessionCount > 1;
   const totalDuration = visitorSession.pageViews.reduce((s: number, pv: typeof visitorSession.pageViews[0]) => s + (pv.duration ?? 0), 0);
@@ -151,7 +179,7 @@ export default async function VisitorDetailPage({ params }: Props) {
         <span>›</span>
         <Link href="/coach-admin/visitors" style={{ color: "var(--ca-text3)", textDecoration: "none" }}>Visitors</Link>
         <span>›</span>
-        <span style={{ color: "var(--ca-text)", fontFamily: "monospace", fontSize: 11 }}>{visitorSession.ipAddress || visitorSession.visitorId.slice(0, 12)}</span>
+        <span style={{ color: "var(--ca-text)", fontFamily: "monospace", fontSize: 11 }}>{visitorSession.visitorId.slice(0, 12)}</span>
       </div>
 
       {/* Header strip */}
@@ -159,7 +187,7 @@ export default async function VisitorDetailPage({ params }: Props) {
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
             <span style={{ fontSize: 18, fontWeight: 700, color: "var(--ca-text)", letterSpacing: "-0.03em", fontFamily: "monospace" }}>
-              {visitorSession.ipAddress || "No IP"}
+              {visitorSession.utmContent || visitorSession.utmCampaign || visitorSession.ipAddress || visitorSession.visitorId.slice(0, 12)}
             </span>
             <span style={{
               fontSize: 11, fontWeight: 700, padding: "3px 8px", borderRadius: 99,
@@ -183,7 +211,8 @@ export default async function VisitorDetailPage({ params }: Props) {
       </div>
 
       {/* Main grid: left = pages + metadata, right = other sessions */}
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 280px", gap: 16, alignItems: "start" }}>
+      <style dangerouslySetInnerHTML={{ __html: ".vd-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start}@media (min-width:900px){.vd-grid{grid-template-columns:minmax(0,1fr) 280px}}" }} />
+      <div className="vd-grid">
 
         {/* Left column */}
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -229,6 +258,13 @@ export default async function VisitorDetailPage({ params }: Props) {
                               <span style={{ fontSize: 12, fontWeight: 700, color: !pv.duration ? "var(--ca-text3)" : pv.duration >= 60 ? "#22C55E" : pv.duration >= 15 ? "#F59E0B" : "var(--ca-text2)" }}>
                                 {fmtDuration(pv.duration)}
                               </span>
+                              {(pv.activeMs !== null || pv.maxScroll !== null || pv.lcpMs !== null) && (
+                                <div style={{ fontSize: 10, color: "var(--ca-text3)", marginTop: 2, lineHeight: 1.4 }}>
+                                  {pv.activeMs !== null && <>active {fmtDuration(Math.round(pv.activeMs / 1000))}</>}
+                                  {pv.maxScroll !== null && <> · {pv.maxScroll}%</>}
+                                  {pv.lcpMs !== null && <> · LCP {(pv.lcpMs / 1000).toFixed(1)}s</>}
+                                </div>
+                              )}
                               {pv.duration && pv.duration > 0 ? (
                                 <div style={{ height: 2, borderRadius: 99, background: "var(--ca-raise)", marginTop: 4, overflow: "hidden" }}>
                                   <div style={{ height: "100%", borderRadius: 99, background: pv.duration >= 60 ? "#22C55E" : pv.duration >= 15 ? "#F59E0B" : "#6B7280", width: `${Math.min(100, Math.round((pv.duration / maxDur) * 100))}%` }} />
@@ -307,6 +343,15 @@ export default async function VisitorDetailPage({ params }: Props) {
               <Row label="UTM source"    value={visitorSession.utmSource} />
               <Row label="UTM medium"    value={visitorSession.utmMedium} />
               <Row label="UTM campaign"  value={visitorSession.utmCampaign} />
+              <Row label="UTM content"   value={visitorSession.utmContent} />
+              <Row label="UTM term"      value={visitorSession.utmTerm} />
+              <Row label="Ad click id"   value={visitorSession.hasFbclid ? "fbclid present" : null} />
+              <Row label="Placement"     value={visitorSession.placement} />
+              <Row label="Site source"   value={visitorSession.siteSource} />
+              <Row label="Landing path"  value={visitorSession.landingPath} />
+              <Row label="Viewport"      value={visitorSession.viewportWidth ? `${visitorSession.viewportWidth} × ${visitorSession.viewportHeight}` : null} />
+              <Row label="Returning"     value={visitorSession.isReturning === null ? null : visitorSession.isReturning ? "yes (seen before in this browser)" : "no"} />
+              <Row label="User"          value={visitorSession.userId} mono />
               <Row label="First seen"    value={fmtDate(visitorSession.firstSeenAt)} />
               <Row label="Last seen"     value={fmtDate(visitorSession.lastSeenAt)} />
               <Row label="User agent"    value={visitorSession.userAgent}    mono />

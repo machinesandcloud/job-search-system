@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ZariLogo } from "@/components/zari-logo";
 import { trackMeta } from "@/lib/meta-pixel-client";
+import { flush, track } from "@/lib/track-client";
 
 type AuthMode = "login" | "signup";
 
@@ -56,7 +57,10 @@ export function MvpAuthForm({ mode, authError = null }: { mode: AuthMode; authEr
       body: JSON.stringify({ email, password }),
     });
     const payload = await res.json().catch(() => ({}));
-    if (!res.ok) { setError(payload.error || "Unable to sign in."); setLoading(false); return; }
+    if (!res.ok) {
+      track("field_error", { k: "login.form", v: res.status === 401 ? "invalid_credentials" : res.status === 429 ? "rate_limit" : "server" });
+      setError(payload.error || "Unable to sign in."); setLoading(false); return;
+    }
     window.location.href = loginNext;
   }
 
@@ -64,6 +68,8 @@ export function MvpAuthForm({ mode, authError = null }: { mode: AuthMode; authEr
     setError(null);
     setSignErr(null);
     setGoogleLoading(true);
+    track(targetMode === "signup" ? "signup_step" : "click", { k: targetMode === "signup" ? "google" : "login-google" });
+    flush(true);
     const next = targetMode === "signup" ? onboardingPlanHref : loginNext;
     const refParam = refCode ? `&ref=${encodeURIComponent(refCode)}` : "";
     window.location.href = `/api/auth/google/start?mode=${targetMode}&next=${encodeURIComponent(next)}${refParam}`;
@@ -80,22 +86,37 @@ export function MvpAuthForm({ mode, authError = null }: { mode: AuthMode; authEr
   const [signLoad,  setSignLoad]  = useState(false);
 
   async function handleEmailStep() {
-    if (!signEmail.includes("@")) { setSignErr("Enter a valid email address."); return; }
+    if (!signEmail.includes("@")) {
+      track("signup_error", { k: "email", v: signEmail.trim() ? "invalid" : "empty" });
+      setSignErr("Enter a valid email address."); return;
+    }
     setSignErr(null);
+    track("signup_step", { k: "email_done" });
     setStep(1);
   }
 
   async function handleProfileStep() {
-    if (!firstName.trim() || !lastName.trim()) { setSignErr("Enter your full name."); return; }
-    if (signPwd.length < 8) { setSignErr("Password must be at least 8 characters."); return; }
+    if (!firstName.trim() || !lastName.trim()) {
+      track("signup_error", { k: !firstName.trim() ? "first_name" : "last_name", v: "empty" });
+      setSignErr("Enter your full name."); return;
+    }
+    if (signPwd.length < 8) {
+      track("signup_error", { k: "password", v: signPwd.length === 0 ? "empty" : "too_short" });
+      setSignErr("Password must be at least 8 characters."); return;
+    }
     setSignLoad(true); setSignErr(null);
+    track("signup_submit", { k: "email" });
     const res = await fetch("/api/auth/signup", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ firstName, lastName, email: signEmail, password: signPwd, ...(refCode ? { ref: refCode } : {}) }),
     });
     const payload = await res.json().catch(() => ({}));
-    if (!res.ok) { setSignErr(payload.error || "Unable to create account."); setSignLoad(false); return; }
+    if (!res.ok) {
+      track("signup_error", { k: "server", v: res.status === 409 ? "conflict" : res.status === 429 ? "rate_limit" : res.status === 400 ? "validation" : "server" });
+      setSignErr(payload.error || "Unable to create account."); setSignLoad(false); return;
+    }
+    track("signup_success", { k: "email" });
     if (typeof payload.metaEventId === "string") trackMeta("CompleteRegistration", {}, payload.metaEventId);
     router.push(onboardingPlanHref);
     router.refresh();
@@ -134,7 +155,7 @@ export function MvpAuthForm({ mode, authError = null }: { mode: AuthMode; authEr
 
       {/* Card */}
       <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", padding: "16px 16px 48px", position: "relative", zIndex: 10 }}>
-        <div className="auth-card" style={{ width: "100%", maxWidth: 420, background: "#fff", borderRadius: 20, boxShadow: "0 4px 24px rgba(0,0,0,0.07), 0 1px 4px rgba(0,0,0,0.04)", padding: "36px 36px 32px" }}>
+        <div className="auth-card" data-track-form={isLogin ? "login" : "signup"} data-track-section={isLogin ? "login-card" : `signup-step-${step}`} style={{ width: "100%", maxWidth: 420, background: "#fff", borderRadius: 20, boxShadow: "0 4px 24px rgba(0,0,0,0.07), 0 1px 4px rgba(0,0,0,0.04)", padding: "36px 36px 32px" }}>
 
           {/* Heading */}
           <div style={{ marginBottom: 24, textAlign: "center" }}>
@@ -147,6 +168,7 @@ export function MvpAuthForm({ mode, authError = null }: { mode: AuthMode; authEr
             <>
               <button
                 type="button"
+                data-track={isLogin ? "login-google" : "signup-google"}
                 disabled={googleLoading}
                 onClick={() => startGoogleAuth(isLogin ? "login" : "signup")}
                 style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "center", gap: 10, padding: "11px 16px", borderRadius: 10, border: "1.5px solid #E2E8F0", background: "#fff", fontSize: 14, fontWeight: 600, color: "#334155", cursor: googleLoading ? "not-allowed" : "pointer", marginBottom: 18, transition: "background 0.15s, border-color 0.15s", opacity: googleLoading ? 0.75 : 1 }}
@@ -171,7 +193,7 @@ export function MvpAuthForm({ mode, authError = null }: { mode: AuthMode; authEr
               <div>
                 <label style={{ display: "block", fontSize: 13, fontWeight: 600, color: "#374151", marginBottom: 6 }}>Email</label>
                 <input
-                  style={inputStyle} type="email" placeholder="you@example.com"
+                  style={inputStyle} type="email" placeholder="you@example.com" data-track-field="email"
                   value={email} onChange={e => setEmail(e.target.value)}
                   onKeyDown={e => { if (e.key === "Enter") void submitLogin(); }}
                   onFocus={e => (e.target.style.border = "1.5px solid #2563EB")}
@@ -183,13 +205,13 @@ export function MvpAuthForm({ mode, authError = null }: { mode: AuthMode; authEr
                 <div style={{ position: "relative" }}>
                   <input
                     style={{ ...inputStyle, paddingRight: 42 }}
-                    type={showPwd ? "text" : "password"} placeholder="Enter your password"
+                    type={showPwd ? "text" : "password"} placeholder="Enter your password" data-track-field="password"
                     value={password} onChange={e => setPassword(e.target.value)}
                     onKeyDown={e => { if (e.key === "Enter") void submitLogin(); }}
                     onFocus={e => (e.target.style.border = "1.5px solid #2563EB")}
                     onBlur={e => (e.target.style.border = "1.5px solid #E2E8F0")}
                   />
-                  <button type="button" onClick={() => setShowPwd(p => !p)} style={{ position: "absolute", right: 12, top: "50%", transform: "translateY(-50%)", background: "none", border: "none", cursor: "pointer", color: "#94A3B8", padding: 0 }}>
+                  <button type="button" data-track="login-show-password" aria-label="Show password" onClick={() => setShowPwd(p => !p)} style={{ position: "absolute", right: 12, top: "50%", transform: "translateY(-50%)", background: "none", border: "none", cursor: "pointer", color: "#94A3B8", padding: 0 }}>
                     {showPwd
                       ? <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
                       : <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
@@ -201,7 +223,7 @@ export function MvpAuthForm({ mode, authError = null }: { mode: AuthMode; authEr
               {(error || authError) && <p style={{ fontSize: 13, color: "#DC2626", background: "#FEF2F2", border: "1px solid #FECACA", borderRadius: 8, padding: "10px 14px", margin: 0 }}>{error || authError}</p>}
 
               <button
-                onClick={() => void submitLogin()} disabled={loading}
+                onClick={() => void submitLogin()} disabled={loading} data-track="login-submit"
                 style={{ width: "100%", padding: "12px", borderRadius: 10, border: "none", background: "#2563EB", color: "#fff", fontSize: 14.5, fontWeight: 700, cursor: loading ? "not-allowed" : "pointer", opacity: loading ? 0.7 : 1, marginTop: 4, transition: "background 0.15s" }}
                 onMouseOver={e => { if (!loading) e.currentTarget.style.background = "#1D4ED8"; }}
                 onMouseOut={e => { e.currentTarget.style.background = "#2563EB"; }}
@@ -224,7 +246,7 @@ export function MvpAuthForm({ mode, authError = null }: { mode: AuthMode; authEr
                 <div>
                   <label style={{ display: "block", fontSize: 13, fontWeight: 600, color: "#374151", marginBottom: 6 }}>Email address</label>
                   <input
-                    style={inputStyle} type="email" placeholder="you@example.com"
+                    style={inputStyle} type="email" placeholder="you@example.com" data-track-field="email"
                     value={signEmail} onChange={e => setSignEmail(e.target.value)}
                     onKeyDown={e => { if (e.key === "Enter") void handleEmailStep(); }}
                     onFocus={e => (e.target.style.border = "1.5px solid #2563EB")}
@@ -240,12 +262,12 @@ export function MvpAuthForm({ mode, authError = null }: { mode: AuthMode; authEr
                   <div className="auth-name-grid" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
                     <div>
                       <label style={{ display: "block", fontSize: 13, fontWeight: 600, color: "#374151", marginBottom: 6 }}>First name</label>
-                      <input style={inputStyle} placeholder="First" value={firstName} onChange={e => setFirstName(e.target.value)}
+                      <input style={inputStyle} placeholder="First" data-track-field="first_name" value={firstName} onChange={e => setFirstName(e.target.value)}
                         onFocus={e => (e.target.style.border = "1.5px solid #2563EB")} onBlur={e => (e.target.style.border = "1.5px solid #E2E8F0")} />
                     </div>
                     <div>
                       <label style={{ display: "block", fontSize: 13, fontWeight: 600, color: "#374151", marginBottom: 6 }}>Last name</label>
-                      <input style={inputStyle} placeholder="Last" value={lastName} onChange={e => setLastName(e.target.value)}
+                      <input style={inputStyle} placeholder="Last" data-track-field="last_name" value={lastName} onChange={e => setLastName(e.target.value)}
                         onFocus={e => (e.target.style.border = "1.5px solid #2563EB")} onBlur={e => (e.target.style.border = "1.5px solid #E2E8F0")} />
                     </div>
                   </div>
@@ -254,13 +276,13 @@ export function MvpAuthForm({ mode, authError = null }: { mode: AuthMode; authEr
                     <div style={{ position: "relative" }}>
                       <input
                         style={{ ...inputStyle, paddingRight: 42 }}
-                        type={showSignPwd ? "text" : "password"} placeholder="At least 8 characters"
+                        type={showSignPwd ? "text" : "password"} placeholder="At least 8 characters" data-track-field="password"
                         value={signPwd} onChange={e => setSignPwd(e.target.value)}
                         onKeyDown={e => { if (e.key === "Enter") void handleProfileStep(); }}
                         onFocus={e => (e.target.style.border = "1.5px solid #2563EB")}
                         onBlur={e => (e.target.style.border = "1.5px solid #E2E8F0")}
                       />
-                      <button type="button" onClick={() => setShowSignPwd(p => !p)} style={{ position: "absolute", right: 12, top: "50%", transform: "translateY(-50%)", background: "none", border: "none", cursor: "pointer", color: "#94A3B8", padding: 0 }}>
+                      <button type="button" data-track="signup-show-password" aria-label="Show password" onClick={() => setShowSignPwd(p => !p)} style={{ position: "absolute", right: 12, top: "50%", transform: "translateY(-50%)", background: "none", border: "none", cursor: "pointer", color: "#94A3B8", padding: 0 }}>
                         {showSignPwd
                           ? <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
                           : <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
@@ -268,7 +290,7 @@ export function MvpAuthForm({ mode, authError = null }: { mode: AuthMode; authEr
                       </button>
                     </div>
                   </div>
-                  <button type="button" onClick={() => setStep(0)} style={{ fontSize: 12.5, color: "#2563EB", background: "none", border: "none", cursor: "pointer", padding: 0, textAlign: "left" }}>
+                  <button type="button" data-track="signup-change-email" onClick={() => setStep(0)} style={{ fontSize: 12.5, color: "#2563EB", background: "none", border: "none", cursor: "pointer", padding: 0, textAlign: "left" }}>
                     Change email
                   </button>
                 </>
@@ -279,6 +301,7 @@ export function MvpAuthForm({ mode, authError = null }: { mode: AuthMode; authEr
               <button
                 onClick={() => { if (step === 0) void handleEmailStep(); else void handleProfileStep(); }}
                 disabled={signLoad}
+                data-track={step === 0 ? "signup-continue" : "signup-create"}
                 style={{ width: "100%", padding: "12px", borderRadius: 10, border: "none", background: "#2563EB", color: "#fff", fontSize: 14.5, fontWeight: 700, cursor: signLoad ? "not-allowed" : "pointer", opacity: signLoad ? 0.7 : 1, marginTop: 4, transition: "background 0.15s" }}
                 onMouseOver={e => { if (!signLoad) e.currentTarget.style.background = "#1D4ED8"; }}
                 onMouseOut={e => { e.currentTarget.style.background = "#2563EB"; }}

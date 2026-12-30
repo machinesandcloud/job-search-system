@@ -632,6 +632,19 @@ model VisitorSession {
   city             String?
   region           String?
   timezone         String?
+  /// Landing path without query string, e.g. /try/interview-score
+  landingPath      String?
+  utmContent       String?
+  utmTerm          String?
+  hasFbclid        Boolean           @default(false)
+  /// Meta placement ({{placement}}), e.g. Facebook_Mobile_Feed
+  placement        String?
+  /// Meta site source ({{site_source_name}}): fb | ig | msg | an
+  siteSource       String?
+  viewportWidth    Int?
+  viewportHeight   Int?
+  /// Visitor id already existed in this browser when the session started
+  isReturning      Boolean?
   firstSeenAt      DateTime          @default(now())
   lastSeenAt       DateTime          @default(now())
   pageViews        VisitorPageView[]
@@ -640,20 +653,23 @@ model VisitorSession {
   @@index([visitorId])
   @@index([firstSeenAt])
   @@index([lastSeenAt])
+  @@index([userId])
+  @@index([landingPath, firstSeenAt])
 }
 
 model VisitorEvent {
   id         String         @id @default(uuid()) @db.Uuid
   sessionId  String         @db.Uuid
   pageViewId String?        @db.Uuid
-  type       String         // click | scroll | form_start | form_submit | rage_click | copy
-  page       String         @db.Text
-  data       Json?
+  type       String         // see CLIENT_EVENT_TYPES in src/lib/visitor-analytics.ts
+  page       String         @db.Text // path (v2 tracker) or path+query (legacy rows)
+  data       Json?          // { k: primary key, v: bucket, ... } — never typed text
   createdAt  DateTime       @default(now())
   session    VisitorSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
 
   @@index([sessionId, createdAt])
   @@index([type, createdAt])
+  @@index([page, createdAt])
 }
 
 model LinkedInCredential {
@@ -673,12 +689,24 @@ model VisitorPageView {
   title     String?
   referrer  String?        @db.Text
   duration  Int?           // seconds, updated on next page load or unload
+  /// Path without query string
+  path      String?
+  /// Visible, recently-active time on the page (ms)
+  activeMs  Int?
+  /// Deepest scroll reached, percent
+  maxScroll Int?
+  /// Core Web Vitals, first (hard) page view of a tab only
+  ttfbMs    Int?
+  lcpMs     Int?
+  cls       Float?
+  inpMs     Int?
   createdAt DateTime       @default(now())
   session   VisitorSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
 
   @@index([sessionId, createdAt])
   @@index([page, createdAt])
   @@index([createdAt])
+  @@index([path, createdAt])
 }
 
 /// Marketing attribution captured at signup (first + last touch from the zari_attr cookie).
