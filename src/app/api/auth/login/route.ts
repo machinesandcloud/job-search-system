@@ -3,6 +3,7 @@ import { setCurrentUserSessionOnResponse } from "@/lib/mvp/auth";
 import { authenticatePlatformUser } from "@/lib/platform-users";
 import { rateLimit } from "@/lib/rate-limit";
 import { getClientIp } from "@/lib/utils";
+import { linkVisitorToUser } from "@/lib/visitor-link";
 
 export const maxDuration = 15;
 
@@ -29,6 +30,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid email or password." }, { status: 401 });
   }
 
+  await linkVisitorToUser(request, user.userId);
   const response = NextResponse.json({ ok: true, user: user.profile });
   return setCurrentUserSessionOnResponse(response, user.userId);
 }

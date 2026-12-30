@@ -2,45 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { isDatabaseReady, prisma } from "@/lib/db";
 import { lookupCity } from "@/lib/geoip";
+import { getCurrentUserId, sessionCookieName } from "@/lib/mvp/auth";
+import { parseTrackBatch, parseUA, type TrackBatch } from "@/lib/track-ingest";
+import { pathOf } from "@/lib/visitor-analytics";
 
 export const runtime = "nodejs";
-
-function parseUA(ua: string): { browser: string; os: string; device: string } {
-  if (!ua) return { browser: "Other", os: "Other", device: "desktop" };
-
-  let device = "desktop";
-  if (/bot|crawl|spider|scraper|slurp|facebookexternalhit|fetch|http|scan|bytespider|headless/i.test(ua)) {
-    device = "bot";
-  } else if (/mobile|android|iphone|ipod|blackberry|opera mini|iemobile|wpdesktop/i.test(ua)) {
-    device = "mobile";
-  } else if (/ipad|tablet|kindle|silk|playbook/i.test(ua)) {
-    device = "tablet";
-  }
-
-  let os = "Other";
-  if (/windows nt 10|windows nt 11/i.test(ua)) os = "Windows";
-  else if (/windows/i.test(ua)) os = "Windows";
-  else if (/mac os x/i.test(ua)) os = "macOS";
-  else if (/android/i.test(ua)) os = "Android";
-  else if (/iphone|ipad|ipod/i.test(ua)) os = "iOS";
-  else if (/linux/i.test(ua)) os = "Linux";
-  else if (/chromeos|cros/i.test(ua)) os = "ChromeOS";
-
-  let browser = "Other";
-  // iOS variants first — Apple forces WebKit so CriOS/FxiOS/EdgiOS include "Safari" in UA
-  if      (/CriOS\//i.test(ua))                                  browser = "Chrome";
-  else if (/FxiOS\//i.test(ua))                                  browser = "Firefox";
-  else if (/EdgiOS\//i.test(ua))                                 browser = "Edge";
-  else if (/OPiOS\//i.test(ua))                                  browser = "Opera";
-  else if (/edg\//i.test(ua))                                    browser = "Edge";
-  else if (/opr\/|opera/i.test(ua))                              browser = "Opera";
-  else if (/chrome\/\d/i.test(ua) && !/chromium/i.test(ua))     browser = "Chrome";
-  else if (/firefox\//i.test(ua))                                browser = "Firefox";
-  else if (/safari\//i.test(ua) && !/chrome/i.test(ua))         browser = "Safari";
-  else if (/msie|trident/i.test(ua))                             browser = "IE";
-
-  return { browser, os, device };
-}
 
 function getIp(req: NextRequest): string | null {
   return (
@@ -120,6 +86,14 @@ export async function POST(request: NextRequest) {
   try {
     const type = body.type as string;
 
+    // ── v2: one batch = optional session + page views + page ends + events ───
+    if (type === "v2") {
+      const batch = parseTrackBatch(body);
+      if (!batch) return NextResponse.json({ error: "Invalid batch" }, { status: 400 });
+      await ingestBatch(request, batch);
+      return NextResponse.json({ ok: true });
+    }
+
     // ── Session creation ──────────────────────────────────────────────────────
     if (type === "session") {
       const visitorId = body.visitorId as string;
@@ -145,7 +119,7 @@ export async function POST(request: NextRequest) {
       const session = await prisma.visitorSession.create({
         data: {
           visitorId:        visitorId.slice(0, 64),
-          ipAddress:        ip,
+          ipAddress:        null, // never stored raw; used only for the geo lookup above
           userAgent:        ua.slice(0, 1000),
           browser,
           os,
@@ -179,6 +153,7 @@ export async function POST(request: NextRequest) {
           data: {
             sessionId: sessionDbId,
             page:      page.slice(0, 2000),
+            path:      pathOf(page),
             title:     title?.slice(0, 300) ?? null,
             referrer:  referrer?.slice(0, 2000) ?? null,
           },
@@ -224,7 +199,7 @@ export async function POST(request: NextRequest) {
           pageViewId: pageViewId || null,
           type:       (e.type || "unknown").slice(0, 50),
           page:       (e.page || "/").slice(0, 2000),
-          data:       e.data !== undefined ? (e.data as Prisma.InputJsonValue) : Prisma.DbNull,
+          data:       e.data !== undefined && e.type !== "copy" ? (e.data as Prisma.InputJsonValue) : Prisma.DbNull,
           createdAt:  e.timestamp ? new Date(e.timestamp) : new Date(),
         })),
       });
@@ -237,4 +212,118 @@ export async function POST(request: NextRequest) {
     console.error("[track] error:", err instanceof Error ? err.message : String(err));
     return NextResponse.json({ ok: true, skipped: true });
   }
+}
+
+async function resolveGeo(request: NextRequest) {
+  const geo = getGeo(request);
+  const ip = getIp(request);
+  if ((!geo.city || !geo.region) && ip) {
+    const enriched = await enrichGeoByIp(ip);
+    if (enriched) {
+      if (!geo.city && enriched.city) geo.city = enriched.city;
+      if (!geo.region && enriched.region) geo.region = enriched.region;
+      if (!geo.country && enriched.country) geo.country = enriched.country;
+      if (!geo.timezone && enriched.timezone) geo.timezone = enriched.timezone;
+    }
+  }
+  return geo;
+}
+
+/**
+ * Writes one v2 batch. Session first (idempotent: the id comes from the browser,
+ * duplicates are skipped), then page views, then events + page-end metrics.
+ * The raw IP is used only for the geo lookup and never stored.
+ */
+async function ingestBatch(request: NextRequest, batch: TrackBatch) {
+  const now = new Date();
+  if (batch.session) {
+    const s = batch.session;
+    const ua = request.headers.get("user-agent") || "";
+    const parsed = parseUA(ua);
+    const geo = await resolveGeo(request);
+    const userId = request.cookies.get(sessionCookieName)?.value ? await getCurrentUserId().catch(() => null) : null;
+    await prisma.visitorSession.createMany({
+      skipDuplicates: true,
+      data: [{
+        id: batch.sid,
+        visitorId: batch.vid,
+        userId,
+        ipAddress: null,
+        userAgent: ua.slice(0, 1000),
+        browser: parsed.browser,
+        os: parsed.os,
+        device: s.webdriver ? "bot" : parsed.device,
+        country: geo.country,
+        city: geo.city,
+        region: geo.region,
+        timezone: geo.timezone,
+        referrer: s.referrer,
+        landingPage: s.landingPage,
+        landingPath: s.landingPath,
+        landingPageTitle: s.landingPageTitle,
+        utmSource: s.utmSource,
+        utmMedium: s.utmMedium,
+        utmCampaign: s.utmCampaign,
+        utmContent: s.utmContent,
+        utmTerm: s.utmTerm,
+        hasFbclid: s.hasFbclid,
+        placement: s.placement,
+        siteSource: s.siteSource,
+        language: s.language,
+        screenWidth: s.screenWidth,
+        screenHeight: s.screenHeight,
+        viewportWidth: s.viewportWidth,
+        viewportHeight: s.viewportHeight,
+        isReturning: s.isReturning,
+        firstSeenAt: now,
+        lastSeenAt: now,
+      }],
+    });
+  }
+
+  if (batch.pageViews.length > 0) {
+    await prisma.visitorPageView.createMany({
+      skipDuplicates: true,
+      data: batch.pageViews.map((pv) => ({
+        id: pv.id,
+        sessionId: batch.sid,
+        page: pv.page,
+        path: pv.path,
+        title: pv.title,
+        referrer: pv.referrer,
+        createdAt: pv.createdAt,
+      })),
+    });
+  }
+
+  const writes: Promise<unknown>[] = [
+    prisma.visitorSession.updateMany({ where: { id: batch.sid }, data: { lastSeenAt: now } }),
+  ];
+  if (batch.events.length > 0) {
+    writes.push(prisma.visitorEvent.createMany({
+      data: batch.events.map((e) => ({
+        sessionId: batch.sid,
+        pageViewId: e.pageViewId,
+        type: e.type,
+        page: e.page,
+        data: e.data ? (e.data as Prisma.InputJsonValue) : Prisma.DbNull,
+        createdAt: e.createdAt,
+      })),
+    }));
+  }
+  for (const end of batch.pageEnds) {
+    writes.push(prisma.visitorPageView.updateMany({
+      where: { id: end.id, sessionId: batch.sid },
+      data: {
+        activeMs: end.activeMs,
+        maxScroll: end.maxScroll,
+        duration: end.duration,
+        ...(end.ttfbMs !== undefined ? { ttfbMs: end.ttfbMs } : {}),
+        ...(end.lcpMs !== undefined ? { lcpMs: end.lcpMs } : {}),
+        ...(end.cls !== undefined ? { cls: end.cls } : {}),
+        ...(end.inpMs !== undefined ? { inpMs: end.inpMs } : {}),
+      },
+    }));
+  }
+  await Promise.all(writes);
 }

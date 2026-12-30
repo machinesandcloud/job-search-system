@@ -74,7 +74,7 @@ export function PricingPlanCard({
   const brushGradientId = `pricing-brush-${plan.id}`;
 
   return (
-    <div className="relative flex h-full flex-col">
+    <div className="relative flex h-full flex-col" data-track-section={`plan-${plan.id}`}>
       <div
         className={`relative flex h-full flex-col overflow-hidden rounded-[26px] border border-[var(--border)] bg-white p-7 shadow-[var(--shadow-md)] transition-transform duration-300 hover:-translate-y-1 ${
           plan.featured ? "md:-translate-y-3" : ""
@@ -118,6 +118,7 @@ export function PricingPlanCard({
                 {plan.id === "search" && (
                   <a
                     href="/api/onboarding/free-preview"
+                    data-track="pricing-start-free"
                     className="mt-3 flex w-full items-center justify-center rounded-2xl border border-[var(--border)] py-3 text-[13px] font-semibold text-[var(--ink-2)] transition-all hover:border-[var(--brand)] hover:text-[var(--brand)]"
                   >
                     Start for free →
@@ -138,6 +139,7 @@ export function PricingPlanCard({
           ) : (
             <Link
               href={signupTarget}
+              data-track={`pricing-signup-${plan.id}`}
               className={`mt-8 flex w-full items-center justify-center rounded-2xl py-3.5 text-[14px] font-semibold transition-all hover:-translate-y-0.5 ${tone.buttonClass}`}
               style={tone.buttonStyle}
             >
